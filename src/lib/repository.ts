@@ -435,3 +435,63 @@ export async function countClients(membership: OrgMembership): Promise<number> {
   const clients = await collection("clients");
   return clients.countDocuments(scoped(membership) as Filter<Document>);
 }
+
+// ------------------------------------------------------------ seed state
+
+interface StoredSeedState extends Document {
+  orgId: string;
+  seededAt: string;
+  seededBy: string;
+}
+
+/**
+ * Atomically claim the one-time seed for an org. Returns true only for the
+ * caller that inserted the marker; every later caller (including after all
+ * clients have been deleted) gets false. The marker lives in its own
+ * `seed_state` collection, separate from `clients`, so deleting every client
+ * can never clear it. The unique orgId index (see mongo.ts ensureIndexes)
+ * plus the upsert make the claim safe under concurrent first loads.
+ */
+export async function tryClaimSeed(
+  membership: OrgMembership,
+  principal: Principal,
+): Promise<boolean> {
+  const state = await collection<StoredSeedState>("seed_state");
+  const prior = await state.findOneAndUpdate(
+    { orgId: membership.orgId },
+    {
+      $setOnInsert: {
+        orgId: membership.orgId,
+        seededAt: nowIso(),
+        seededBy: principal.userId,
+      },
+    },
+    { upsert: true, returnDocument: "before" },
+  );
+  return prior === null;
+}
+
+/** Record the seed marker without claiming: used to backfill orgs that already have clients. */
+export async function markSeeded(
+  membership: OrgMembership,
+  principal: Principal,
+): Promise<void> {
+  const state = await collection<StoredSeedState>("seed_state");
+  await state.updateOne(
+    { orgId: membership.orgId },
+    {
+      $setOnInsert: {
+        orgId: membership.orgId,
+        seededAt: nowIso(),
+        seededBy: principal.userId,
+      },
+    },
+    { upsert: true },
+  );
+}
+
+/** Release a seed claim after a failed seed attempt, so a later load can retry. */
+export async function releaseSeedClaim(membership: OrgMembership): Promise<void> {
+  const state = await collection<StoredSeedState>("seed_state");
+  await state.deleteOne({ orgId: membership.orgId });
+}

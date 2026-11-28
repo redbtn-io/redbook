@@ -10,6 +10,9 @@ import {
   createContact,
   createInteraction,
   createNote,
+  markSeeded,
+  releaseSeedClaim,
+  tryClaimSeed,
 } from "@/lib/repository";
 import type { ClientInput, ContactInput, InteractionInput, NoteInput } from "@/lib/crm";
 
@@ -23,8 +26,10 @@ import type { ClientInput, ContactInput, InteractionInput, NoteInput } from "@/l
  * PROVIDERS buying revenue-cycle software. All of them are invented, with
  * `example.com` contact details, and are ordinary editable CRM rows.
  *
- * Idempotent by construction: it runs only when the org has zero clients, so
- * editing or deleting a seeded record never resurrects it.
+ * Seeded at most once per org: a persistent seed_state marker is claimed
+ * before any record is written, and the marker survives deleting every
+ * client, so deleting all clients never resurrects the demo data. Editing
+ * or deleting an individual seeded record never resurrects it either.
  */
 
 function daysAgo(days: number): string {
@@ -261,8 +266,14 @@ export function seedRecords(): SeedRecord[] {
 }
 
 /**
- * Populate a brand-new org's book with starter data. No-op once the org has
- * any client at all, so this is safe to call on every request.
+ * Populate a brand-new org's book with starter data, at most once per org.
+ *
+ * The old rule (seed whenever the org has zero clients) resurrected the demo
+ * data as soon as a user deleted every client. Now the seed_state marker
+ * decides: an org that already has clients gets the marker backfilled and is
+ * never seeded; an empty org must win the atomic claim before any record is
+ * written. If writing the seed fails, the claim is released so the next load
+ * can retry instead of leaving the org marked but empty.
  */
 export async function ensureSeeded(
   membership: OrgMembership,
@@ -271,20 +282,31 @@ export async function ensureSeeded(
   if (!getConfig().autoSeed) return false;
 
   const existing = await countClients(membership);
-  if (existing > 0) return false;
+  if (existing > 0) {
+    await markSeeded(membership, principal);
+    return false;
+  }
+
+  const claimed = await tryClaimSeed(membership, principal);
+  if (!claimed) return false;
 
   const records = seedRecords();
-  for (const record of records) {
-    const client = await createClient(membership, principal, record.client);
-    for (const contact of record.contacts) {
-      await createContact(membership, principal, client.id, contact);
+  try {
+    for (const record of records) {
+      const client = await createClient(membership, principal, record.client);
+      for (const contact of record.contacts) {
+        await createContact(membership, principal, client.id, contact);
+      }
+      for (const note of record.notes) {
+        await createNote(membership, principal, client.id, note);
+      }
+      for (const interaction of record.interactions) {
+        await createInteraction(membership, principal, client.id, interaction);
+      }
     }
-    for (const note of record.notes) {
-      await createNote(membership, principal, client.id, note);
-    }
-    for (const interaction of record.interactions) {
-      await createInteraction(membership, principal, client.id, interaction);
-    }
+  } catch (error) {
+    await releaseSeedClaim(membership).catch(() => undefined);
+    throw error;
   }
 
   logInfo("Seeded starter CRM data", { orgId: membership.orgId, clients: records.length });
