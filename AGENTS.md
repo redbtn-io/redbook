@@ -21,7 +21,14 @@ GitHub `main` on `redbtn-io/redbook` is the deploy source of truth, full stop.
 ## Shape
 
 - Next.js app, MongoDB database `redbook` (clients, contacts, notes,
-  interactions collections, plus `org_pending_members` and `book_orgs`).
+  interactions, follow_ups collections, plus `org_pending_members` and
+  `book_orgs`).
+- Pipeline stages, open stages, and nudge windows are config, read from
+  `REDBOOK_PIPELINE_*` and `REDBOOK_*_NUDGE_DAYS` with defaults in
+  `src/lib/pipeline.ts`. Do not hard code a stage key or a number of days.
+- Schema changes to existing records run from `src/lib/migrations.ts` at boot.
+  They have to be safe to run twice, and safe beside the previous container,
+  which is still serving while a new one starts.
 - Tenancy is `@redbtn/redorg` consumed as a library against the SHARED
   redOrg directory (database `redorg`, `REDORG_MONGODB_URI`), the same
   directory redSocial reads. Org ids are the directory's ids and are the

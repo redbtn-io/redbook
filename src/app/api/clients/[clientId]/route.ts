@@ -1,5 +1,6 @@
-import { errorResponse, json, readJsonBody, withOrg } from "@/lib/api";
+import { errorResponse, json, readJsonBody, refuseOwner, withOrg } from "@/lib/api";
 import { canDeleteClient } from "@/lib/authz";
+import { getConfig } from "@/lib/config";
 import { validateClient } from "@/lib/crm";
 import { logInfo } from "@/lib/logging";
 import { getOrgPermissions } from "@/lib/redorg";
@@ -7,6 +8,7 @@ import {
   deleteClient,
   getClient,
   listContacts,
+  listFollowUps,
   listInteractions,
   listNotes,
   updateClient,
@@ -27,12 +29,13 @@ export async function GET(request: Request, { params }: Params): Promise<Respons
   return withOrg(request, async ({ membership, principal }) => {
     const client = await getClient(membership, clientId);
     if (!client) return errorResponse(404, "Not Found");
-    const [contacts, notes, interactions] = await Promise.all([
+    const [contacts, notes, interactions, followUps] = await Promise.all([
       listContacts(membership, clientId),
       listNotes(membership, clientId),
       listInteractions(membership, clientId),
+      listFollowUps(membership, clientId),
     ]);
-    return json({ client, contacts, notes, interactions });
+    return json({ client, contacts, notes, interactions, followUps });
   });
 }
 
@@ -41,16 +44,23 @@ export async function PATCH(request: Request, { params }: Params): Promise<Respo
   return withOrg(request, async ({ membership, principal }) => {
     const body = await readJsonBody(request);
     if (!body.ok) return errorResponse(400, body.error);
-    const validated = validateClient(body.value, { partial: true });
+    const validated = validateClient(body.value, {
+      partial: true,
+      stages: getConfig().pipeline.stages,
+    });
     if (!validated.ok) return errorResponse(400, validated.error);
-    const client = await updateClient(membership, clientId, validated.value);
+    const current = await getClient(membership, clientId);
+    if (!current) return errorResponse(404, "Not Found");
+    const refused = await refuseOwner(membership, validated.value.owner, current.owner);
+    if (refused) return refused;
+    const client = await updateClient(membership, principal, clientId, validated.value);
     if (!client) return errorResponse(404, "Not Found");
     return json({ client });
   });
 }
 
 /**
- * Deleting a client cascades to its contacts, notes, and interactions, so
+ * Deleting a client cascades to its contacts, notes, interactions, and follow-ups, so
  * unlike the child record deletes it is gated: owner and admin roles only
  * (`canDeleteClient`), refused here on the API as well as hidden in the UI,
  * because a hidden button is not a permission.
@@ -71,10 +81,11 @@ export async function DELETE(request: Request, { params }: Params): Promise<Resp
     }
     const client = await getClient(membership, clientId);
     if (!client) return errorResponse(404, "Not Found");
-    const [contacts, notes, interactions] = await Promise.all([
+    const [contacts, notes, interactions, followUps] = await Promise.all([
       listContacts(membership, clientId),
       listNotes(membership, clientId),
       listInteractions(membership, clientId),
+      listFollowUps(membership, clientId),
     ]);
     const removed = await deleteClient(membership, clientId);
     if (!removed) return errorResponse(404, "Not Found");
@@ -87,6 +98,7 @@ export async function DELETE(request: Request, { params }: Params): Promise<Resp
       contacts: contacts.length,
       notes: notes.length,
       interactions: interactions.length,
+      followUps: followUps.length,
     });
     return json({ deleted: true });
   });

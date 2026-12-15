@@ -83,10 +83,15 @@ export interface DirectoryPerson {
  * Resolve ecosystem userIds back to people, for the members surface. redOrg
  * stores only userIds; the email and display name live here in redauth.
  * Unknown ids are simply absent from the returned map, never invented.
+ *
+ * An outage normally reads as "nobody resolved", so a page still renders.
+ * `strict` rethrows instead, for a caller about to make a permanent decision
+ * from the answer.
  */
 export async function resolvePeopleByUserId(
   userIds: readonly string[],
   config: RuntimeConfig = getConfig(),
+  { strict = false } = {},
 ): Promise<Map<string, DirectoryPerson>> {
   const wanted = [...new Set(userIds.map((id) => id.trim()).filter(Boolean))];
   const resolved = new Map<string, DirectoryPerson>();
@@ -114,6 +119,7 @@ export async function resolvePeopleByUserId(
       });
     }
   } catch (error) {
+    if (strict) throw error;
     logWarn("redauth people lookup failed", {
       error: error instanceof Error ? error.message : "unknown error",
     });

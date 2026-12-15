@@ -5,97 +5,100 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card, Input, Label, Select, Textarea } from "@redbtn/redstyle";
 
-import { CLIENT_STATUSES, type Client, type ClientStatus } from "@/lib/crm";
-import type { ClientSummary } from "@/lib/repository";
+import { DueQueue, NudgeBadge, RestButton } from "@/components/DueQueue";
+import { ownerOptions } from "@/components/FollowUps";
+import { StageSelect } from "@/components/StageSelect";
+import { CLIENT_STATUSES, type ClientStatus } from "@/lib/crm";
+import type { ClientWithStats } from "@/lib/due-queue";
 import { STATUS_LABELS, STATUS_VARIANTS, formatCurrency, formatDate, relativeDays } from "@/lib/format";
-
-export interface ClientWithStats extends Client {
-  stats: ClientSummary;
-}
+import { ownerLabel, type MemberOption } from "@/lib/members";
+import {
+  UNASSIGNED,
+  filterClients,
+  openPipelineTotal,
+  sumMoney,
+  type DueQueue as Queue,
+  type PipelineConfig,
+} from "@/lib/pipeline";
+import { send } from "@/lib/send";
 
 const EMPTY_FORM = {
   name: "",
   industry: "",
   website: "",
   status: "prospect" as ClientStatus,
+  owner: "",
+  expectedValue: "",
+  expectedCloseDate: "",
   arr: "",
   renewalDate: "",
   summary: "",
 };
 
+/**
+ * The dashboard: what is due, the pipeline by stage, and the client list.
+ *
+ * The book renders from props, never from a local copy: a stage moved here
+ * changes the totals, the queue, and the nudge flags together, and only the
+ * server knows all three.
+ */
 export function ClientsView({
-  initialClients,
+  clients,
+  queue,
   orgName,
+  members,
+  currentUserId,
+  pipeline,
+  today,
 }: {
-  initialClients: ClientWithStats[];
+  clients: ClientWithStats[];
+  queue: Queue;
   orgName?: string;
+  members: MemberOption[];
+  currentUserId: string;
+  pipeline: PipelineConfig;
+  today: string;
 }) {
   const router = useRouter();
-  const [clients, setClients] = useState(initialClients);
   const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [ownerFilter, setOwnerFilter] = useState("all");
+  const [stageFilter, setStageFilter] = useState<string>();
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return clients.filter((client) => {
-      if (statusFilter !== "all" && client.status !== statusFilter) return false;
-      if (!needle) return true;
-      return (
-        client.name.toLowerCase().includes(needle) ||
-        (client.industry ?? "").toLowerCase().includes(needle) ||
-        client.tags.some((tag) => tag.toLowerCase().includes(needle))
-      );
-    });
-  }, [clients, query, statusFilter]);
+  const filtered = useMemo(
+    () =>
+      filterClients(clients, {
+        query,
+        status: statusFilter === "all" ? undefined : statusFilter,
+        owner: ownerFilter === "all" ? undefined : ownerFilter,
+        stage: stageFilter,
+      }),
+    [clients, query, statusFilter, ownerFilter, stageFilter],
+  );
+  const nudges = new Map(queue.nudges.map((nudge) => [nudge.clientId, nudge.nudge]));
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setSaving(true);
     setError(null);
-    try {
-      const response = await fetch("/api/clients", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: form.name,
-          industry: form.industry || undefined,
-          website: form.website || undefined,
-          status: form.status,
-          arr: form.arr ? Number(form.arr) : undefined,
-          renewalDate: form.renewalDate || undefined,
-          summary: form.summary || undefined,
-          tags: [],
-        }),
-      });
-      const payload = await response.json();
-      if (!response.ok) {
-        setError(payload.error ?? "Could not create the client");
-        return;
-      }
-      setClients((current) =>
-        [
-          ...current,
-          {
-            ...payload.client,
-            stats: { clientId: payload.client.id, contactCount: 0, noteCount: 0, interactionCount: 0 },
-          },
-        ].sort((a, b) => a.name.localeCompare(b.name)),
-      );
-      setForm(EMPTY_FORM);
-      setCreating(false);
-      router.refresh();
-    } catch {
-      setError("Could not reach the server");
-    } finally {
-      setSaving(false);
+    // Blank goes as blank, not as zero: the API reads an empty string as "not
+    // given", and a client with no ARR is not a client paying nothing.
+    const result = await send("/api/clients", "POST", { ...form, tags: [] });
+    setSaving(false);
+    if (!result.ok) {
+      setError(result.error ?? "Could not create the client");
+      return;
     }
+    setForm(EMPTY_FORM);
+    setCreating(false);
+    router.refresh();
   }
 
-  const totalArr = clients.reduce((sum, client) => sum + (client.arr ?? 0), 0);
+  const totalArr = sumMoney(clients.map((client) => client.arr));
 
   return (
     <div className="space-y-6">
@@ -111,7 +114,8 @@ export function ClientsView({
           </h1>
           <p className="mt-1 text-sm text-text-secondary">
             {orgName ? "Clients · " : ""}
-            {clients.length} {clients.length === 1 ? "account" : "accounts"} · {formatCurrency(totalArr)} tracked
+            {clients.length} {clients.length === 1 ? "account" : "accounts"} · ARR {formatCurrency(totalArr)} ·
+            Open pipeline {formatCurrency(openPipelineTotal(clients, pipeline))}
           </p>
         </div>
         <Button onClick={() => setCreating((open) => !open)}>
@@ -153,6 +157,26 @@ export function ClientsView({
                   }))}
                 />
               </div>
+              <Select
+                label="Owner"
+                value={form.owner}
+                onChange={(owner) => setForm({ ...form, owner })}
+                options={ownerOptions(members)}
+              />
+              <Input
+                label="Expected value (USD)"
+                type="number"
+                min={0}
+                value={form.expectedValue}
+                onChange={(event) => setForm({ ...form, expectedValue: event.target.value })}
+                placeholder="12000"
+              />
+              <Input
+                label="Expected close date"
+                type="date"
+                value={form.expectedCloseDate}
+                onChange={(event) => setForm({ ...form, expectedCloseDate: event.target.value })}
+              />
               <Input
                 label="ARR (USD)"
                 type="number"
@@ -185,6 +209,37 @@ export function ClientsView({
         </Card>
       ) : null}
 
+      <DueQueue
+        queue={queue}
+        currentUserId={currentUserId}
+        members={members}
+        pipeline={pipeline}
+        today={today}
+      />
+
+      {/* Every stage with its count, in order, doubling as the stage filter. */}
+      <div role="group" aria-label="Filter by stage" className="flex flex-wrap gap-2">
+        {pipeline.stages.map((stage) => {
+          const count = clients.filter((client) => client.pipelineStage === stage.key).length;
+          const active = stageFilter === stage.key;
+          return (
+            <button
+              key={stage.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setStageFilter(active ? undefined : stage.key)}
+              className={`min-h-11 rounded-lg border px-3 text-sm transition-colors sm:min-h-9 ${
+                active
+                  ? "border-accent bg-bg-hover text-text-primary"
+                  : "border-border text-text-secondary hover:bg-bg-hover"
+              }`}
+            >
+              {stage.label} <span className="text-text-muted">{count}</span>
+            </button>
+          );
+        })}
+      </div>
+
       <div className="flex flex-wrap gap-3">
         <div className="min-w-0 flex-1 basis-44">
           <Input
@@ -195,11 +250,24 @@ export function ClientsView({
         </div>
         <div className="w-full sm:w-44">
           <Select
+            aria-label="Filter by status"
             value={statusFilter}
             onChange={setStatusFilter}
             options={[
               { value: "all", label: "All statuses" },
               ...CLIENT_STATUSES.map((status) => ({ value: status, label: STATUS_LABELS[status] })),
+            ]}
+          />
+        </div>
+        <div className="w-full sm:w-44">
+          <Select
+            aria-label="Filter by owner"
+            value={ownerFilter}
+            onChange={setOwnerFilter}
+            options={[
+              { value: "all", label: "All owners" },
+              { value: UNASSIGNED, label: "Unassigned" },
+              ...members.map((member) => ({ value: member.id, label: member.label })),
             ]}
           />
         </div>
@@ -213,12 +281,19 @@ export function ClientsView({
         </Card>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((client) => (
-            <Link key={client.id} href={`/clients/${client.id}`} className="block">
-              <Card className="h-full p-4 transition-colors hover:border-border-hover hover:bg-bg-hover">
+          {filtered.map((client) => {
+            const nudge = nudges.get(client.id);
+            return (
+              <Card
+                key={client.id}
+                className="relative flex h-full flex-col p-4 transition-colors hover:border-border-hover hover:bg-bg-hover"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <h2 className="min-w-0 font-semibold text-text-primary [overflow-wrap:anywhere]">
-                    {client.name}
+                    {/* The whole card opens the client; the controls below sit above this overlay. */}
+                    <Link href={`/clients/${client.id}`} className="after:absolute after:inset-0">
+                      {client.name}
+                    </Link>
                   </h2>
                   <Badge variant={STATUS_VARIANTS[client.status]}>{STATUS_LABELS[client.status]}</Badge>
                 </div>
@@ -234,17 +309,39 @@ export function ClientsView({
                     <dt className="text-text-muted">Renewal</dt>
                     <dd className="text-text-primary">{formatDate(client.renewalDate)}</dd>
                   </div>
+                  <div>
+                    <dt className="text-text-muted">Expected</dt>
+                    <dd className="text-text-primary">{formatCurrency(client.expectedValue)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-text-muted">Expected close</dt>
+                    <dd className="text-text-primary">{formatDate(client.expectedCloseDate)}</dd>
+                  </div>
                 </dl>
                 <p className="mt-4 text-xs text-text-muted">
-                  {client.stats.contactCount} contacts · {client.stats.noteCount} notes ·{" "}
-                  {client.stats.interactionCount} interactions
+                  {ownerLabel(members, client.owner, client.legacyOwner)} · {client.stats.contactCount}{" "}
+                  contacts · {client.stats.noteCount} notes · {client.stats.interactionCount} interactions
                   {client.stats.lastInteractionAt
                     ? ` · last ${relativeDays(client.stats.lastInteractionAt)}`
                     : ""}
                 </p>
+                <div className="relative z-10 mt-auto flex flex-wrap items-center gap-2 pt-4">
+                  <div className="w-36">
+                    <StageSelect
+                      clientId={client.id}
+                      clientName={client.name}
+                      stage={client.pipelineStage}
+                      pipeline={pipeline}
+                    />
+                  </div>
+                  {nudge ? <NudgeBadge nudge={nudge} /> : null}
+                  {nudge === "final" ? (
+                    <RestButton clientId={client.id} clientName={client.name} pipeline={pipeline} />
+                  ) : null}
+                </div>
               </Card>
-            </Link>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

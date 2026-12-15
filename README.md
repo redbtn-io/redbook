@@ -63,12 +63,60 @@ change the env var, or edit the single pending row.
 
 ## Data model
 
-`clients` → `contacts`, `notes`, `interactions` (all keyed by `clientId`).
+`clients` → `contacts`, `notes`, `interactions`, `follow_ups` (all keyed by
+`clientId`).
 
 An AI coaching/QBR layer is planned but deliberately not built. The model is
-shaped for it: `Note.body`, `Interaction.summary`, `Interaction.transcript`,
-and `Interaction.followUps` are freeform first-class fields, not rigid enums
-or denormalized rollups.
+shaped for it: `Note.body`, `Interaction.summary`, and
+`Interaction.transcript` are freeform first-class fields, not rigid enums or
+denormalized rollups.
+
+A client carries two separate states. `status` (prospect, active, at_risk,
+churned) is account health. `pipelineStage` is where the sale stands.
+`expectedValue` and `expectedCloseDate` belong to the sale and are distinct
+from ARR and the renewal date. `owner` is an org member's userId, and no owner
+is a valid state.
+
+A blank amount shows as a dash and a zero shows as $0, on every screen and in
+totals. Clearing an amount in the edit form removes it.
+
+## Pipeline and follow-ups
+
+The rules live in `src/lib/pipeline.ts` and read everything from config:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `REDBOOK_PIPELINE_STAGES` | gathered, replied, call_done, scoped, started, recurring, resting | Ordered `key:Label` pairs, comma separated |
+| `REDBOOK_PIPELINE_DEFAULT_STAGE` | `gathered` | Where a new client starts |
+| `REDBOOK_PIPELINE_OPEN_STAGES` | gathered, replied, call_done, scoped | Stages whose expected value counts as open pipeline |
+| `REDBOOK_NUDGE_STAGES` | gathered, replied | Stages that can be flagged for a nudge |
+| `REDBOOK_PIPELINE_RESTING_STAGE` | `resting` | Where the one-click rest sends a lead |
+| `REDBOOK_FIRST_NUDGE_DAYS` | `3` | Days without a touch before "Nudge due" |
+| `REDBOOK_FINAL_NUDGE_DAYS` | `10` | Days without a touch before "Final nudge due" |
+| `REDBOOK_TIME_ZONE` | `America/New_York` | Whose calendar decides what today is |
+
+A config that contradicts itself, such as an open stage that is not in the
+stage list, makes `/healthz` report unhealthy.
+
+Every stage move writes an interaction, "Stage moved to Scoped." The last touch
+on a client is its most recent interaction, or the day it was added if it has
+none. Adding a follow-up is not a touch. Nudges are flags only, nothing in
+redBook sends a message.
+
+A follow-up has text, an optional due date, an optional owner, and a done mark.
+It belongs to a client, and also to an interaction when it was logged with one.
+Deleting either removes it.
+
+### Migration
+
+`src/lib/migrations.ts` brings older records up to this shape at boot, and
+again before any CRM read if boot could not finish. It is safe to run any
+number of times. Clients get a stage from their health status (prospect to
+gathered, active to recurring, at_risk and churned to resting). Free-text
+owners move to `legacyOwner` and are linked only when exactly one member's
+name or email matches. Each string in `Interaction.followUps` becomes a
+`follow_ups` record, and the originals stay on the interaction as
+`legacyFollowUps`.
 
 ## Routes
 
@@ -82,10 +130,10 @@ or denormalized rollups.
 | GET | `/api/orgs` | session |
 | GET | `/api/me` | session |
 | GET | `/api/redbtn-billing/{subscriptions,invoices}` | session (personal, never org-scoped) |
-| GET, POST | `/api/clients` | session + org |
+| GET, POST | `/api/clients` | session + org (GET filters by `q`, `status`, `stage`, `owner`) |
 | GET, PATCH, DELETE | `/api/clients/[clientId]` | session |
-| GET, POST | `/api/clients/[clientId]/{contacts,notes,interactions}` | session |
-| PATCH, DELETE | `/api/{contacts,notes,interactions}/[id]` | session |
+| GET, POST | `/api/clients/[clientId]/{contacts,notes,interactions,follow-ups}` | session |
+| PATCH, DELETE | `/api/{contacts,notes,interactions,follow-ups}/[id]` | session |
 | POST | `/send` | none (legacy lead form) |
 | GET | `/signout` | none |
 

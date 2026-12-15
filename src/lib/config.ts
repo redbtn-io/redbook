@@ -9,6 +9,8 @@
  * never mint — sessions with it.
  */
 
+import { readPipelineConfig, validatePipelineConfig, type PipelineConfig } from "@/lib/pipeline";
+
 export type DeploymentChannel = "beta" | "production";
 
 export interface RuntimeConfig {
@@ -54,6 +56,8 @@ export interface RuntimeConfig {
   orgMemberEmails: string[];
   /** Seed a new org's empty book with starter data on first load. */
   autoSeed: boolean;
+  /** Stages, open stages, and nudge windows. Defaults in `src/lib/pipeline.ts`. */
+  pipeline: PipelineConfig;
   production: boolean;
 }
 
@@ -148,6 +152,7 @@ export function loadRuntimeConfig(env: EnvBag = process.env): RuntimeConfig {
       env.REDBOOK_ORG_MEMBER_EMAILS ?? "george8794@gmail.com,josh@finthrive.example",
     ),
     autoSeed: env.REDBOOK_AUTOSEED !== "false",
+    pipeline: readPipelineConfig(env),
     production,
   };
 }
@@ -164,6 +169,7 @@ export function validateRuntimeConfig(config: RuntimeConfig): string[] {
   if (!config.jwtSecret && !config.secretsEncryptionKey) {
     errors.push("JWT_SECRET (or REDBOOK_SECRETS_ENCRYPTION_KEY for the redsecrets fallback) is required");
   }
+  errors.push(...validatePipelineConfig(config.pipeline));
   return errors;
 }
 

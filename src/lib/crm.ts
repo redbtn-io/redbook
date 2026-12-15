@@ -1,10 +1,12 @@
+import { DEFAULT_PIPELINE, type PipelineStage } from "@/lib/pipeline";
+
 /**
- * The CRM domain: clients, contacts, notes, interactions.
+ * The CRM domain: clients, contacts, notes, interactions, follow-ups.
  *
  * Shape note for the coaching/QBR layer that comes later: the fields an AI
  * would need to reason over are deliberately FREEFORM and first-class —
  * `Note.body`, `Interaction.summary`, `Interaction.transcript`,
- * `Interaction.followUps`. Nothing here is a rigid enum the model would have
+ * `FollowUp.text`. Nothing here is a rigid enum the model would have
  * to fight, and no field is a denormalized rollup that would go stale.
  * Validation lives here (not in the route handlers) so the HTTP layer and the
  * seed share one definition of a valid record.
@@ -31,8 +33,17 @@ export interface Client extends BaseRecord {
   name: string;
   industry?: string;
   website?: string;
+  /** Account health. Not the sales stage; that is `pipelineStage`. */
   status: ClientStatus;
+  /** A stage key from `PipelineConfig.stages`. */
+  pipelineStage: string;
+  /** What winning this is worth. Distinct from ARR, which is what it pays today. */
+  expectedValue?: number;
+  expectedCloseDate?: string;
+  /** Org member id. Absent means unassigned, which is a valid state. */
   owner?: string;
+  /** The free-text owner from before owners were members. Never written by the app. */
+  legacyOwner?: string;
   /** Annual recurring revenue in whole currency units. */
   arr?: number;
   renewalDate?: string;
@@ -67,7 +78,21 @@ export interface Interaction extends BaseRecord {
   summary?: string;
   /** Raw transcript or long-form notes; the richest AI input. */
   transcript?: string;
-  followUps: string[];
+  /** Follow-ups that came out of this interaction, stored as their own records. */
+  followUps: FollowUp[];
+}
+
+/** Something owed to a client: what, by when, by whom, and whether it is done. */
+export interface FollowUp extends BaseRecord {
+  clientId: string;
+  /** The interaction it came out of. Absent when added straight to the client. */
+  interactionId?: string;
+  text: string;
+  dueDate?: string;
+  /** Org member id. Absent means unassigned. */
+  owner?: string;
+  done: boolean;
+  completedAt?: string;
 }
 
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -146,6 +171,10 @@ export interface ClientInput {
   industry?: string;
   website?: string;
   status: ClientStatus;
+  /** Left out on create, the repository starts the client in the default stage. */
+  pipelineStage?: string;
+  expectedValue?: number;
+  expectedCloseDate?: string;
   owner?: string;
   arr?: number;
   renewalDate?: string;
@@ -153,7 +182,13 @@ export interface ClientInput {
   summary?: string;
 }
 
-export function validateClient(body: unknown, { partial = false } = {}): ValidationResult<Partial<ClientInput>> {
+export function validateClient(
+  body: unknown,
+  {
+    partial = false,
+    stages = DEFAULT_PIPELINE.stages,
+  }: { partial?: boolean; stages?: readonly PipelineStage[] } = {},
+): ValidationResult<Partial<ClientInput>> {
   if (!isObject(body)) return { ok: false, error: "Invalid request body" };
 
   const name = readString(body.name, "name", { required: !partial });
@@ -168,6 +203,16 @@ export function validateClient(body: unknown, { partial = false } = {}): Validat
   if (!summary.ok) return summary;
   const status = readEnum(body.status, "status", CLIENT_STATUSES, partial ? undefined : "prospect");
   if (body.status !== undefined && !status.ok) return status;
+  const pipelineStage = readEnum(
+    body.pipelineStage,
+    "pipelineStage",
+    stages.map((stage) => stage.key),
+  );
+  if (body.pipelineStage !== undefined && !pipelineStage.ok) return pipelineStage;
+  const expectedValue = readNumber(body.expectedValue, "expectedValue");
+  if (!expectedValue.ok) return expectedValue;
+  const expectedCloseDate = readDate(body.expectedCloseDate, "expectedCloseDate");
+  if (!expectedCloseDate.ok) return expectedCloseDate;
   const arr = readNumber(body.arr, "arr");
   if (!arr.ok) return arr;
   const renewalDate = readDate(body.renewalDate, "renewalDate");
@@ -182,6 +227,9 @@ export function validateClient(body: unknown, { partial = false } = {}): Validat
   if (body.owner !== undefined) value.owner = owner.value;
   if (body.summary !== undefined) value.summary = summary.value;
   if (status.ok && (body.status !== undefined || !partial)) value.status = status.value;
+  if (pipelineStage.ok) value.pipelineStage = pipelineStage.value;
+  if (body.expectedValue !== undefined) value.expectedValue = expectedValue.value;
+  if (body.expectedCloseDate !== undefined) value.expectedCloseDate = expectedCloseDate.value;
   if (body.arr !== undefined) value.arr = arr.value;
   if (body.renewalDate !== undefined) value.renewalDate = renewalDate.value;
   if (body.tags !== undefined || !partial) value.tags = tags.value;
@@ -241,6 +289,54 @@ export function validateNote(body: unknown, { partial = false } = {}): Validatio
   return { ok: true, value };
 }
 
+export interface FollowUpInput {
+  text: string;
+  dueDate?: string;
+  owner?: string;
+  done: boolean;
+}
+
+export function validateFollowUp(
+  body: unknown,
+  { partial = false } = {},
+): ValidationResult<Partial<FollowUpInput>> {
+  if (!isObject(body)) return { ok: false, error: "Invalid request body" };
+
+  const text = readString(body.text, "text", { required: !partial || body.text !== undefined, max: MAX_LONG });
+  if (!text.ok) return text;
+  const dueDate = readDate(body.dueDate, "dueDate");
+  if (!dueDate.ok) return dueDate;
+  const owner = readString(body.owner, "owner");
+  if (!owner.ok) return owner;
+  if (body.done !== undefined && typeof body.done !== "boolean") {
+    return { ok: false, error: "done must be true or false" };
+  }
+
+  const value: Partial<FollowUpInput> = {};
+  if (text.value !== undefined) value.text = text.value;
+  if (body.dueDate !== undefined) value.dueDate = dueDate.value;
+  if (body.owner !== undefined) value.owner = owner.value;
+  if (body.done !== undefined || !partial) value.done = body.done === true;
+  return { ok: true, value };
+}
+
+/**
+ * Follow-ups sent along with a new interaction: plain strings, which is what
+ * the form and older callers send, or objects carrying a due date and owner.
+ */
+function readFollowUps(raw: unknown): ValidationResult<Array<string | FollowUpInput>> {
+  if (!Array.isArray(raw) || raw.every((entry) => typeof entry === "string")) {
+    return readStringArray(raw, "followUps");
+  }
+  const out: Array<string | FollowUpInput> = [];
+  for (const entry of raw.slice(0, 50)) {
+    const followUp = validateFollowUp(typeof entry === "string" ? { text: entry } : entry);
+    if (!followUp.ok) return { ok: false, error: `followUps: ${followUp.error}` };
+    out.push(followUp.value as FollowUpInput);
+  }
+  return { ok: true, value: out };
+}
+
 export interface InteractionInput {
   type: InteractionType;
   subject: string;
@@ -248,7 +344,7 @@ export interface InteractionInput {
   participants: string[];
   summary?: string;
   transcript?: string;
-  followUps: string[];
+  followUps: Array<string | FollowUpInput>;
 }
 
 export function validateInteraction(
@@ -269,7 +365,11 @@ export function validateInteraction(
   if (!transcript.ok) return transcript;
   const participants = readStringArray(body.participants, "participants");
   if (!participants.ok) return participants;
-  const followUps = readStringArray(body.followUps, "followUps");
+  // Replacing the list wholesale would drop due dates, owners, and done marks.
+  if (partial && body.followUps !== undefined) {
+    return { ok: false, error: "followUps are edited one at a time through /api/follow-ups" };
+  }
+  const followUps = readFollowUps(body.followUps);
   if (!followUps.ok) return followUps;
 
   const value: Partial<InteractionInput> = {};
@@ -279,6 +379,6 @@ export function validateInteraction(
   if (body.summary !== undefined) value.summary = summary.value;
   if (body.transcript !== undefined) value.transcript = transcript.value;
   if (body.participants !== undefined || !partial) value.participants = participants.value;
-  if (body.followUps !== undefined || !partial) value.followUps = followUps.value;
+  if (!partial) value.followUps = followUps.value;
   return { ok: true, value };
 }
