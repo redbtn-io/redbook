@@ -434,8 +434,17 @@ async function orgRoles(orgId: string): Promise<RoleDoc[]> {
   return (await getRedOrg().getRoles("org", orgId)) as unknown as RoleDoc[];
 }
 
+/**
+ * Whether this id may own something in this org. Owners are references, so a
+ * write is checked against the directory rather than trusted from the form.
+ */
+export async function isOrgMember(orgId: string, userId: string): Promise<boolean> {
+  if (!Types.ObjectId.isValid(userId)) return false;
+  return Boolean(await getRedOrg().getMember("org", orgId, userId));
+}
+
 /** The active org's real memberships, with people resolved from redauth. */
-export async function listOrgMembers(orgId: string): Promise<OrgMemberView[]> {
+export async function listOrgMembers(orgId: string, { strict = false } = {}): Promise<OrgMemberView[]> {
   const redOrg = getRedOrg();
   const org = (await redOrg.getOrg(orgId)) as unknown as OrgDoc | null;
   const ownerId = org ? String(org.ownerId ?? "") : "";
@@ -444,6 +453,8 @@ export async function listOrgMembers(orgId: string): Promise<OrgMemberView[]> {
   const roleSlugById = new Map(roles.map((role) => [String(role._id), role.slug || ""]));
   const people = await resolvePeopleByUserId(
     members.map((member) => String((member as unknown as MemberDoc).userId ?? "")),
+    undefined,
+    { strict },
   );
 
   const views: OrgMemberView[] = members.map((member) => {
