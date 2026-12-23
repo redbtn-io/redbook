@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card, Input, Label, Select, Textarea } from "@redbtn/redstyle";
 
+import { useSend } from "@/components/ActiveBook";
 import { DueQueue, NudgeBadge, RestButton } from "@/components/DueQueue";
 import { ownerOptions } from "@/components/FollowUps";
 import { StageSelect } from "@/components/StageSelect";
@@ -20,7 +21,6 @@ import {
   type DueQueue as Queue,
   type PipelineConfig,
 } from "@/lib/pipeline";
-import { send } from "@/lib/send";
 
 const EMPTY_FORM = {
   name: "",
@@ -59,6 +59,7 @@ export function ClientsView({
   pipeline: PipelineConfig;
   today: string;
 }) {
+  const send = useSend();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");

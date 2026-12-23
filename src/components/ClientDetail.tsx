@@ -16,6 +16,7 @@ import {
   Textarea,
 } from "@redbtn/redstyle";
 
+import { useSend } from "@/components/ActiveBook";
 import { FollowUpsPanel, ownerOptions } from "@/components/FollowUps";
 import { StageSelect } from "@/components/StageSelect";
 import {
@@ -40,7 +41,6 @@ import {
 } from "@/lib/format";
 import { ownerLabel, type MemberOption } from "@/lib/members";
 import { dueLabel, type PipelineConfig } from "@/lib/pipeline";
-import { send } from "@/lib/send";
 
 interface Props {
   client: Client;
@@ -55,10 +55,6 @@ interface Props {
   today: string;
   /** Owner and admin roles only; the DELETE route enforces the same rule. */
   canDelete: boolean;
-}
-
-async function remove(url: string): Promise<boolean> {
-  return (await send(url, "DELETE")).ok;
 }
 
 export function ClientDetail({
@@ -238,6 +234,7 @@ function EditClientForm({
   members: MemberOption[];
   onDone: () => void;
 }) {
+  const send = useSend();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -395,6 +392,7 @@ function DeleteClientZone({
   client: Client;
   counts: { contacts: number; notes: number; interactions: number; followUps: number };
 }) {
+  const send = useSend();
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -462,6 +460,7 @@ function InteractionsPanel({
   today: string;
   onChange: () => void;
 }) {
+  const send = useSend();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -597,7 +596,7 @@ function InteractionsPanel({
                   <DeleteButton
                     label="interaction"
                     onDelete={async () => {
-                      if (await remove(`/api/interactions/${interaction.id}`)) onChange();
+                      if ((await send(`/api/interactions/${interaction.id}`, "DELETE")).ok) onChange();
                     }}
                   />
                 </div>
@@ -650,6 +649,7 @@ function ContactsPanel({
   contacts: Contact[];
   onChange: () => void;
 }) {
+  const send = useSend();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -754,7 +754,7 @@ function ContactsPanel({
                 <DeleteButton
                   label="contact"
                   onDelete={async () => {
-                    if (await remove(`/api/contacts/${contact.id}`)) onChange();
+                    if ((await send(`/api/contacts/${contact.id}`, "DELETE")).ok) onChange();
                   }}
                 />
               </div>
@@ -802,6 +802,7 @@ function NotesPanel({
   notes: Note[];
   onChange: () => void;
 }) {
+  const send = useSend();
   const [body, setBody] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -853,7 +854,7 @@ function NotesPanel({
                   <DeleteButton
                     label="note"
                     onDelete={async () => {
-                      if (await remove(`/api/notes/${note.id}`)) onChange();
+                      if ((await send(`/api/notes/${note.id}`, "DELETE")).ok) onChange();
                     }}
                   />
                 </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { ORG_COOKIE } from "@/lib/org-cookie";
+import { rememberOrg } from "@/lib/org-cookie";
 
 export interface OrgOption {
   orgId: string;
@@ -10,9 +10,9 @@ export interface OrgOption {
 /**
  * Switch the active book without signing out. The choice is stored in a
  * cookie (the redSocial brand-selection pattern), so it survives reloads
- * and every API call the page makes carries it, then the app reloads at
- * the root, because a client record from the previous org is not valid in
- * the new one.
+ * and applies to every page opened after it, then the app reloads at the
+ * root, because a client record from the previous org is not valid in the
+ * new one.
  */
 export function OrgSwitcher({
   orgs,
@@ -38,8 +38,7 @@ export function OrgSwitcher({
       className="min-h-11 min-w-0 max-w-48 flex-1 rounded-md border border-border bg-bg-primary px-2 text-xs text-text-secondary sm:min-h-0 sm:max-w-72 sm:flex-none sm:py-0.5"
       value={activeOrgId}
       onChange={(event) => {
-        const orgId = event.target.value;
-        document.cookie = `${ORG_COOKIE}=${encodeURIComponent(orgId)}; path=/; max-age=31536000; samesite=lax`;
+        rememberOrg(event.target.value);
         window.location.assign("/");
       }}
     >

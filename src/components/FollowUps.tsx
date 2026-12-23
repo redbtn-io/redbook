@@ -4,11 +4,11 @@ import { useOptimistic, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card, Input, Select } from "@redbtn/redstyle";
 
+import { useSend } from "@/components/ActiveBook";
 import type { FollowUp } from "@/lib/crm";
 import { formatDate } from "@/lib/format";
 import { ownerLabel, type MemberOption } from "@/lib/members";
 import { dueLabel, isOverdue } from "@/lib/pipeline";
-import { send } from "@/lib/send";
 
 /** The owner choices: nobody, every member, and a past owner already on the record. */
 export function ownerOptions(members: MemberOption[], current?: string) {
@@ -24,6 +24,7 @@ export function ownerOptions(members: MemberOption[], current?: string) {
 
 /** The done box, shared by the client page and the due queue. */
 export function DoneCheckbox({ id, text, done }: { id: string; text: string; done: boolean }) {
+  const send = useSend();
   const router = useRouter();
   const [shown, setShown] = useOptimistic(done);
   const [pending, startTransition] = useTransition();
@@ -84,6 +85,7 @@ function FollowUpForm({
   submitLabel: string;
   onClose: () => void;
 }) {
+  const send = useSend();
   const router = useRouter();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
@@ -152,6 +154,7 @@ function FollowUpRow({
   members: MemberOption[];
   today: string;
 }) {
+  const send = useSend();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string>();

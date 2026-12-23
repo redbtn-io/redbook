@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ActiveBook } from "@/components/ActiveBook";
 import { OrgSwitcher, type OrgOption } from "@/components/OrgSwitcher";
 
 /**
@@ -28,7 +29,7 @@ export function Shell({
   children: React.ReactNode;
   breadcrumb?: React.ReactNode;
 }) {
-  return (
+  const page = (
     <div className="min-h-screen bg-bg-primary">
       <header className="sticky top-0 z-40 border-b border-border bg-bg-primary/85 backdrop-blur">
         {/*
@@ -113,4 +114,5 @@ export function Shell({
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
     </div>
   );
+  return activeOrgId ? <ActiveBook orgId={activeOrgId}>{page}</ActiveBook> : page;
 }
