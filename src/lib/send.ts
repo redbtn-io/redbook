@@ -1,21 +1,22 @@
 /**
  * A JSON write from the browser, with the API's own message when it refuses.
  *
- * `orgId` is the book on screen, and is required so no write can leave the
+ * `bookId` is the book on screen, and is required so no write can leave the
  * server to guess: with no `x-org` header it falls back to the remembered
  * book, then the default one, and the record lands there. Components get this
  * bound to their page's book from `useSend`.
+ * The header keeps its old name because tools outside this app send it too.
  */
 export async function send(
-  orgId: string,
+  bookId: string,
   url: string,
-  method: "POST" | "PATCH" | "DELETE",
+  method: "POST" | "PATCH" | "PUT" | "DELETE",
   body?: unknown,
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const response = await fetch(url, {
       method,
-      headers: { "x-org": orgId, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { "x-org": bookId, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (response.ok) return { ok: true };

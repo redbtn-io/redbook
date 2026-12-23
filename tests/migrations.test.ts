@@ -69,7 +69,7 @@ describe("client migration", () => {
     await db.collection("clients").updateOne({ name: "A" }, { $set: { pipelineStage: "scoped" } });
     const before = await all("clients");
 
-    expect(await migrate()).toEqual({ clients: 0, followUps: 0 });
+    expect(await migrate()).toEqual({ clients: 0, followUps: 0, stamped: 0 });
     expect(await all("clients")).toEqual(before);
     expect(before[0].updatedAt).toBe(base.updatedAt);
   });
@@ -162,5 +162,17 @@ describe("follow-up migration", () => {
 
     expect((await all("follow_ups")).map((record) => record.text).sort()).toEqual(["Late", "One"]);
     expect((await all("interactions"))[0].legacyFollowUps).toEqual(["One", "Late"]);
+  });
+});
+
+describe("book ids", () => {
+  it("puts every older record in its org's first book, and leaves newer ones alone", async () => {
+    await db.collection("notes").insertMany([
+      { orgId: ORG, body: "old" },
+      { orgId: ORG, bookId: "book-2", body: "new" },
+    ]);
+    expect((await migrate()).stamped).toBe(1);
+    expect((await all("notes")).map((note) => note.bookId)).toEqual([ORG, "book-2"]);
+    expect((await migrate()).stamped).toBe(0);
   });
 });

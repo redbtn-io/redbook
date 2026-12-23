@@ -33,7 +33,7 @@ function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Equality, $exists, and $type: "string", which is all the app queries with here. */
+/** Equality, $exists, $in, and $type: "string", which is all the app queries with here. */
 function matches(doc: Doc, filter: Doc): boolean {
   return Object.entries(filter).every(([key, wanted]) => {
     const value = doc[key];
@@ -43,6 +43,7 @@ function matches(doc: Doc, filter: Doc): boolean {
         if (operator === "$type" && operand === "string") {
           return [value].flat().some((entry) => typeof entry === "string");
         }
+        if (operator === "$in") return (operand as unknown[]).some((entry) => same(value ?? null, entry));
         throw new Error(`Unsupported operator ${operator}`);
       });
     }
@@ -126,6 +127,14 @@ function memoryDb() {
           const before = structuredCloneKeepingIds(doc);
           apply(doc, update);
           return options.returnDocument === "before" ? before : structuredCloneKeepingIds(doc);
+        },
+        /** Only the shape the migration uses: copy one field into another. */
+        async updateMany(filter: Doc, [stage]: Array<{ $set: Record<string, string> }>) {
+          const found = docs.filter((doc) => matches(doc, filter));
+          for (const doc of found) {
+            for (const [key, from] of Object.entries(stage.$set)) doc[key] = doc[from.slice(1)];
+          }
+          return { modifiedCount: found.length };
         },
         async deleteOne(filter: Doc) {
           const index = docs.findIndex((doc) => matches(doc, filter));

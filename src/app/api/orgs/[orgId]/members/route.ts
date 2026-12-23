@@ -1,4 +1,5 @@
 import { errorResponse, json, readJsonBody, withOrgScope } from "@/lib/api";
+import { canInBook } from "@/lib/authz";
 import {
   getOrgPermissions,
   inviteOrgMember,
@@ -35,7 +36,9 @@ export async function GET(request: Request, { params }: RouteParams): Promise<Re
     return json({
       org: membership,
       currentUserId: principal.userId,
-      canInvite: membership.isOwner || permissions.includes("org:invite_members"),
+      canInvite:
+        canInBook(membership, "book:manage") &&
+        (membership.isOwner || permissions.includes("org:invite_members")),
       canManage: membership.isOwner || permissions.includes("org:manage_members"),
       members,
       pendingSeats: pending.map((seat) => ({
@@ -55,6 +58,10 @@ export async function POST(request: Request, { params }: RouteParams): Promise<R
     if (!membership.isOwner && !permissions.includes("org:invite_members")) {
       return errorResponse(403, "You do not have permission to invite members to this org");
     }
+    // Inviting someone here gives them the book too.
+    if (!canInBook(membership, "book:manage")) {
+      return errorResponse(403, "You cannot manage this book");
+    }
 
     const body = await readJsonBody(request);
     if (!body.ok) return errorResponse(400, body.error);
@@ -68,9 +75,9 @@ export async function POST(request: Request, { params }: RouteParams): Promise<R
       return errorResponse(400, "Unknown role for this org");
     }
 
-    const result = await inviteOrgMember(orgId, email, roleSlug, principal);
+    const result = await inviteOrgMember(orgId, email, roleSlug, principal, membership.bookId);
     if (result.outcome === "already-member") {
-      return errorResponse(409, "That person is already a member of this org");
+      return errorResponse(409, "That person is already in this org. Choose their access to the book above.");
     }
     return json({ outcome: result.outcome, email, roleSlug }, 201);
   });

@@ -1,31 +1,29 @@
 import Link from "next/link";
 
 import { ActiveBook } from "@/components/ActiveBook";
-import { OrgSwitcher, type OrgOption } from "@/components/OrgSwitcher";
+import { BookSwitcher } from "@/components/BookSwitcher";
+import { canInBook, type OrgMembership } from "@/lib/authz";
+import { bookLabel } from "@/lib/format";
 
 /**
  * App chrome: brand, which book you are looking at, the signed-in identity,
  * and a sign-out link.
  *
- * The org name is shown because the book is shared — a member needs to know
- * whose pipeline is on screen, especially once someone belongs to more than
- * one. With several orgs the name becomes a switcher; with one org it stays
- * a plain label, so a single-book user never sees switcher chrome.
+ * The book's name is shown because books are shared: a member needs to know
+ * whose pipeline is on screen. With several books the name becomes a
+ * switcher; with one it stays a plain label.
  */
 export function Shell({
   email,
-  orgName,
-  orgCount = 1,
-  orgs,
-  activeOrgId,
+  book,
+  books = [],
   children,
   breadcrumb,
 }: {
   email: string;
-  orgName?: string;
-  orgCount?: number;
-  orgs?: OrgOption[];
-  activeOrgId?: string;
+  /** The book on screen. Absent on pages that are not about one. */
+  book?: OrgMembership;
+  books?: OrgMembership[];
   children: React.ReactNode;
   breadcrumb?: React.ReactNode;
 }) {
@@ -47,14 +45,16 @@ export function Shell({
             <span aria-hidden className="inline-block h-3 w-3 rounded-full bg-accent" />
             redBook
           </Link>
-          {orgs && orgs.length > 1 && activeOrgId ? (
-            <OrgSwitcher orgs={orgs} activeOrgId={activeOrgId} />
-          ) : orgName ? (
+          {book && books.length > 1 ? (
+            <BookSwitcher
+              books={books.map((entry) => ({ bookId: entry.bookId, label: bookLabel(entry) }))}
+              activeBookId={book.bookId}
+            />
+          ) : book ? (
             <span
               className="min-w-0 max-w-44 truncate rounded-md border border-border px-2 py-1 text-xs text-text-secondary sm:max-w-none"
-              title={orgCount > 1 ? `${orgCount} books available` : undefined}
             >
-              {orgName}
+              {bookLabel(book)}
             </span>
           ) : null}
           {breadcrumb ? (
@@ -66,7 +66,7 @@ export function Shell({
             </>
           ) : null}
           <div className="ml-auto flex items-center gap-1 sm:gap-3">
-            {orgName ? (
+            {book ? (
               <Link
                 href="/members"
                 className="flex min-h-11 items-center rounded-lg px-2 text-sm text-text-muted transition-colors hover:bg-bg-hover hover:text-text-secondary sm:min-h-0 sm:py-1.5"
@@ -114,5 +114,11 @@ export function Shell({
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
     </div>
   );
-  return activeOrgId ? <ActiveBook orgId={activeOrgId}>{page}</ActiveBook> : page;
+  return book ? (
+    <ActiveBook bookId={book.bookId} canEdit={canInBook(book, "book:edit")}>
+      {page}
+    </ActiveBook>
+  ) : (
+    page
+  );
 }

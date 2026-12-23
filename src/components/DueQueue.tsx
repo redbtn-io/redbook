@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card } from "@redbtn/redstyle";
 
-import { useSend } from "@/components/ActiveBook";
+import { useCanEdit, useSend } from "@/components/ActiveBook";
 import { DoneCheckbox, DueBadge } from "@/components/FollowUps";
 import { ownerLabel, type MemberOption } from "@/lib/members";
 import {
@@ -36,6 +36,7 @@ export function RestButton({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string>();
+  const canEdit = useCanEdit();
   const label = `Move to ${stageLabel(pipeline, pipeline.restingStage)}`;
 
   function rest() {
@@ -51,6 +52,7 @@ export function RestButton({
     });
   }
 
+  if (!canEdit) return null;
   return (
     <span className="inline-flex items-center gap-2">
       <Button

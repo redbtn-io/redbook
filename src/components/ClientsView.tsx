@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card, Input, Label, Select, Textarea } from "@redbtn/redstyle";
 
-import { useSend } from "@/components/ActiveBook";
+import { useCanEdit, useSend } from "@/components/ActiveBook";
 import { DueQueue, NudgeBadge, RestButton } from "@/components/DueQueue";
 import { ownerOptions } from "@/components/FollowUps";
 import { StageSelect } from "@/components/StageSelect";
@@ -45,7 +45,7 @@ const EMPTY_FORM = {
 export function ClientsView({
   clients,
   queue,
-  orgName,
+  bookName,
   members,
   currentUserId,
   pipeline,
@@ -53,13 +53,14 @@ export function ClientsView({
 }: {
   clients: ClientWithStats[];
   queue: Queue;
-  orgName?: string;
+  bookName?: string;
   members: MemberOption[];
   currentUserId: string;
   pipeline: PipelineConfig;
   today: string;
 }) {
   const send = useSend();
+  const canEdit = useCanEdit();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -105,23 +106,24 @@ export function ClientsView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          {/* The org name is the heading, not a prefix in the small print:
+          {/* The book's name is the heading, not a prefix in the small print:
               several books carry identical starter clients and totals, so
               the name of the book on screen has to be unmistakable at a
-              glance, and it is the directory record's name, the same one
-              the header switcher shows. */}
+              glance. */}
           <h1 className="text-2xl font-semibold text-text-primary [overflow-wrap:anywhere]">
-            {orgName ?? "Clients"}
+            {bookName ?? "Clients"}
           </h1>
           <p className="mt-1 text-sm text-text-secondary">
-            {orgName ? "Clients · " : ""}
+            {bookName ? "Clients · " : ""}
             {clients.length} {clients.length === 1 ? "account" : "accounts"} · ARR {formatCurrency(totalArr)} ·
             Open pipeline {formatCurrency(openPipelineTotal(clients, pipeline))}
           </p>
         </div>
-        <Button onClick={() => setCreating((open) => !open)}>
-          {creating ? "Cancel" : "New client"}
-        </Button>
+        {canEdit ? (
+          <Button onClick={() => setCreating((open) => !open)}>
+            {creating ? "Cancel" : "New client"}
+          </Button>
+        ) : null}
       </div>
 
       {creating ? (
@@ -277,7 +279,7 @@ export function ClientsView({
       {filtered.length === 0 ? (
         <Card className="p-10 text-center">
           <p className="text-text-secondary">
-            {clients.length === 0 ? "No clients yet. Create your first one." : "No clients match that filter."}
+            {clients.length === 0 ? (canEdit ? "No clients yet. Create your first one." : "No clients yet.") : "No clients match that filter."}
           </p>
         </Card>
       ) : (

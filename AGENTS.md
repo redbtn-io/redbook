@@ -31,10 +31,19 @@ GitHub `main` on `redbtn-io/redbook` is the deploy source of truth, full stop.
   which is still serving while a new one starts.
 - Tenancy is `@redbtn/redorg` consumed as a library against the SHARED
   redOrg directory (database `redorg`, `REDORG_MONGODB_URI`), the same
-  directory redSocial reads. Org ids are the directory's ids and are the
-  access boundary for every record; CRM rows in the `redbook` database
-  key on those ids. Orgs redBook manages as books are marked in
-  `book_orgs`; only those get seeded starter data. The `org_` prefixed
+  directory redSocial reads.
+- The access boundary is the BOOK. An org owns one or more books. redOrg's
+  item register (`app: "book"`) holds which books exist, whether each is
+  private or open to its org, and who has been given access; ask it, never
+  derive access here. Every CRM row carries `orgId` and `bookId`. An org's
+  first book has the org's own id, so old links, cookies, and `x-org` headers
+  still work. Get filters and stamps from `src/lib/authz.ts`.
+- Books are private by default. `REDBOOK_MULTIPLE_BOOKS=true` lets people
+  start a second book in an org. Leave it off while a release from before
+  book ids could still be rolled back to: that code would show the second
+  book's rows in the first.
+- Orgs whose first book redBook manages are marked in `book_orgs`; only those
+  get seeded starter data. The `org_` prefixed
   collections inside the `redbook` database are a frozen snapshot of the
   pre-integration silo (kept for restore) and are not read or written.
 - Auth is redbtn accounts SSO (the shared `red_session` cookie) via

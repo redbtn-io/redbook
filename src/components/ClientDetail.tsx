@@ -16,7 +16,7 @@ import {
   Textarea,
 } from "@redbtn/redstyle";
 
-import { useSend } from "@/components/ActiveBook";
+import { useCanEdit, useSend } from "@/components/ActiveBook";
 import { FollowUpsPanel, ownerOptions } from "@/components/FollowUps";
 import { StageSelect } from "@/components/StageSelect";
 import {
@@ -71,6 +71,7 @@ export function ClientDetail({
 }: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
+  const canEdit = useCanEdit();
 
   return (
     <div className="space-y-6 select-content">
@@ -153,11 +154,13 @@ export function ClientDetail({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => setEditing((open) => !open)}>
-          {editing ? "Cancel editing" : "Edit client"}
-        </Button>
-      </div>
+      {canEdit ? (
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => setEditing((open) => !open)}>
+            {editing ? "Cancel editing" : "Edit client"}
+          </Button>
+        </div>
+      ) : null}
 
       {editing ? (
         <EditClientForm
@@ -461,6 +464,7 @@ function InteractionsPanel({
   onChange: () => void;
 }) {
   const send = useSend();
+  const canEdit = useCanEdit();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -500,11 +504,13 @@ function InteractionsPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <Button size="sm" onClick={() => setOpen((value) => !value)}>
-          {open ? "Cancel" : "Log interaction"}
-        </Button>
-      </div>
+      {canEdit ? (
+        <div className="flex justify-end">
+          <Button size="sm" onClick={() => setOpen((value) => !value)}>
+            {open ? "Cancel" : "Log interaction"}
+          </Button>
+        </div>
+      ) : null}
 
       {open ? (
         <Card className="p-4 sm:p-6">
@@ -650,6 +656,7 @@ function ContactsPanel({
   onChange: () => void;
 }) {
   const send = useSend();
+  const canEdit = useCanEdit();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -679,11 +686,13 @@ function ContactsPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <Button size="sm" onClick={() => setOpen((value) => !value)}>
-          {open ? "Cancel" : "Add contact"}
-        </Button>
-      </div>
+      {canEdit ? (
+        <div className="flex justify-end">
+          <Button size="sm" onClick={() => setOpen((value) => !value)}>
+            {open ? "Cancel" : "Add contact"}
+          </Button>
+        </div>
+      ) : null}
 
       {open ? (
         <Card className="p-4 sm:p-6">
@@ -803,6 +812,7 @@ function NotesPanel({
   onChange: () => void;
 }) {
   const send = useSend();
+  const canEdit = useCanEdit();
   const [body, setBody] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -823,21 +833,23 @@ function NotesPanel({
 
   return (
     <div className="space-y-4">
-      <Card className="p-4 sm:p-6">
-        <form onSubmit={submit} className="space-y-3">
-          <Textarea
-            label="New note"
-            rows={4}
-            value={body}
-            onChange={(event) => setBody(event.target.value)}
-            placeholder="What should the next person to open this account know?"
-          />
-          {error ? <p className="text-sm text-error">{error}</p> : null}
-          <Button type="submit" disabled={saving || !body.trim()}>
-            {saving ? "Saving…" : "Add note"}
-          </Button>
-        </form>
-      </Card>
+      {canEdit ? (
+        <Card className="p-4 sm:p-6">
+          <form onSubmit={submit} className="space-y-3">
+            <Textarea
+              label="New note"
+              rows={4}
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              placeholder="What should the next person to open this account know?"
+            />
+            {error ? <p className="text-sm text-error">{error}</p> : null}
+            <Button type="submit" disabled={saving || !body.trim()}>
+              {saving ? "Saving…" : "Add note"}
+            </Button>
+          </form>
+        </Card>
+      ) : null}
 
       {notes.length === 0 ? (
         <EmptyState message="No notes yet." />
@@ -880,6 +892,7 @@ function EmptyState({ message }: { message: string }) {
 
 function DeleteButton({ label, onDelete }: { label: string; onDelete: () => Promise<void> }) {
   const [confirming, setConfirming] = useState(false);
+  if (!useCanEdit()) return null;
   if (!confirming) {
     return (
       <Button size="sm" variant="ghost" onClick={() => setConfirming(true)} aria-label={`Delete ${label}`}>
