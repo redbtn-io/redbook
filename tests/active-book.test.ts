@@ -5,7 +5,7 @@ vi.mock("@/lib/seed", () => ({}));
 vi.mock("@/lib/migrations", () => ({}));
 
 import { orgRefFromRequest } from "@/lib/api";
-import { rememberOrg } from "@/lib/org-cookie";
+import { rememberBook } from "@/lib/org-cookie";
 import { send } from "@/lib/send";
 
 /**
@@ -31,11 +31,11 @@ describe("a write from a page", () => {
   });
 });
 
-describe("rememberOrg", () => {
+describe("rememberBook", () => {
   it("stores the book where the server looks for it", () => {
     const page = { cookie: "" };
     vi.stubGlobal("document", page);
-    rememberOrg("org-on-screen");
+    rememberBook("org-on-screen");
     const request = new Request("https://book.example.com/", {
       headers: { cookie: page.cookie.split(";")[0] },
     });

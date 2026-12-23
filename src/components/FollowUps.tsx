@@ -4,7 +4,7 @@ import { useOptimistic, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card, Input, Select } from "@redbtn/redstyle";
 
-import { useSend } from "@/components/ActiveBook";
+import { useCanEdit, useSend } from "@/components/ActiveBook";
 import type { FollowUp } from "@/lib/crm";
 import { formatDate } from "@/lib/format";
 import { ownerLabel, type MemberOption } from "@/lib/members";
@@ -25,6 +25,7 @@ export function ownerOptions(members: MemberOption[], current?: string) {
 /** The done box, shared by the client page and the due queue. */
 export function DoneCheckbox({ id, text, done }: { id: string; text: string; done: boolean }) {
   const send = useSend();
+  const canEdit = useCanEdit();
   const router = useRouter();
   const [shown, setShown] = useOptimistic(done);
   const [pending, startTransition] = useTransition();
@@ -50,7 +51,7 @@ export function DoneCheckbox({ id, text, done }: { id: string; text: string; don
           type="checkbox"
           aria-label={`Done: ${text}`}
           checked={shown}
-          disabled={pending}
+          disabled={pending || !canEdit}
           onChange={(event) => toggle(event.target.checked)}
           className="h-4 w-4 accent-[var(--accent)]"
         />
@@ -157,6 +158,7 @@ function FollowUpRow({
   const send = useSend();
   const router = useRouter();
   const [editing, setEditing] = useState(false);
+  const canEdit = useCanEdit();
   const [error, setError] = useState<string>();
 
   async function remove() {
@@ -206,9 +208,11 @@ function FollowUpRow({
           <span>{ownerLabel(members, followUp.owner)}</span>
         </p>
       </div>
-      <Button size="sm" variant="ghost" onClick={() => setEditing(true)} aria-label={`Edit ${followUp.text}`}>
-        Edit
-      </Button>
+      {canEdit ? (
+        <Button size="sm" variant="ghost" onClick={() => setEditing(true)} aria-label={`Edit ${followUp.text}`}>
+          Edit
+        </Button>
+      ) : null}
     </li>
   );
 }
@@ -231,6 +235,7 @@ export function FollowUpsPanel({
   today: string;
 }) {
   const [adding, setAdding] = useState(false);
+  const canEdit = useCanEdit();
   const open = followUps.filter((followUp) => !followUp.done);
   const done = followUps.filter((followUp) => followUp.done);
 
@@ -238,7 +243,7 @@ export function FollowUpsPanel({
     <Card className="p-4 sm:p-6">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-medium text-text-primary">Follow-ups ({open.length} open)</h2>
-        {adding ? null : (
+        {adding || !canEdit ? null : (
           <Button size="sm" onClick={() => setAdding(true)}>
             Add follow-up
           </Button>

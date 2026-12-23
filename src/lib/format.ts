@@ -107,3 +107,8 @@ export function relativeDays(iso?: string, now: Date = new Date()): string {
   const past = Math.abs(days);
   return `${past} day${past === 1 ? "" : "s"} ago`;
 }
+
+/** A book's name, with its org's when that adds something. */
+export function bookLabel(book: { bookName: string; orgName: string }): string {
+  return book.bookName === book.orgName ? book.bookName : `${book.orgName} · ${book.bookName}`;
+}

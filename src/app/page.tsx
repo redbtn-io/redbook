@@ -40,6 +40,8 @@ export default async function HomePage({
   // book in the body both render from this result, so they cannot disagree
   // about which org is active on first load.
   const { org } = await searchParams;
+  // Before the lookup: it is what tells redOrg about books that predate it.
+  await ensureMigrated();
   const resolved = await resolvePageOrg(principal, org);
   if (!resolved) {
     return (
@@ -50,7 +52,6 @@ export default async function HomePage({
   }
 
   const { membership, memberships } = resolved;
-  await ensureMigrated();
   if (await isBookOrg(membership.orgId)) {
     await ensureSeeded(membership, principal);
   }
@@ -63,15 +64,13 @@ export default async function HomePage({
   return (
     <Shell
       email={principal.email}
-      orgName={membership.orgName}
-      orgCount={memberships.length}
-      orgs={memberships}
-      activeOrgId={membership.orgId}
+      book={membership}
+      books={memberships}
     >
       <ClientsView
         clients={clients}
         queue={queue}
-        orgName={membership.orgName}
+        bookName={membership.bookName}
         members={memberOptions(members)}
         currentUserId={principal.userId}
         pipeline={getConfig().pipeline}

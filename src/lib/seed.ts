@@ -2,7 +2,7 @@ import "server-only";
 
 import { getConfig } from "@/lib/config";
 import { logInfo } from "@/lib/logging";
-import type { OrgMembership } from "@/lib/authz";
+import { canInBook, type OrgMembership } from "@/lib/authz";
 import type { Principal } from "@/lib/session";
 import {
   countClients,
@@ -283,6 +283,8 @@ export async function ensureSeeded(
   principal: Principal,
 ): Promise<boolean> {
   if (!getConfig().autoSeed) return false;
+  // Only an org's first book gets starter data; one made on purpose starts empty.
+  if (membership.bookId !== membership.orgId || !canInBook(membership, "book:edit")) return false;
 
   const existing = await countClients(membership);
   if (existing > 0) {

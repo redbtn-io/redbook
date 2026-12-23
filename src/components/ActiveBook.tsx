@@ -2,10 +2,10 @@
 
 import { createContext, useContext, useEffect } from "react";
 
-import { rememberOrg } from "@/lib/org-cookie";
+import { rememberBook } from "@/lib/org-cookie";
 import { send } from "@/lib/send";
 
-const ActiveBookContext = createContext<string | null>(null);
+const ActiveBookContext = createContext<{ bookId: string; canEdit: boolean } | null>(null);
 
 /**
  * Tells everything inside it which book the server rendered.
@@ -14,9 +14,28 @@ const ActiveBookContext = createContext<string | null>(null);
  * remembered book, because the links on the page carry no `?org=`: without
  * this, opening a client from such a page looked for it in the default book.
  */
-export function ActiveBook({ orgId, children }: { orgId: string; children: React.ReactNode }) {
-  useEffect(() => rememberOrg(orgId), [orgId]);
-  return <ActiveBookContext value={orgId}>{children}</ActiveBookContext>;
+export function ActiveBook({
+  bookId,
+  canEdit,
+  children,
+}: {
+  bookId: string;
+  canEdit: boolean;
+  children: React.ReactNode;
+}) {
+  useEffect(() => rememberBook(bookId), [bookId]);
+  return <ActiveBookContext value={{ bookId, canEdit }}>{children}</ActiveBookContext>;
+}
+
+function useActiveBook() {
+  const book = useContext(ActiveBookContext);
+  if (!book) throw new Error("This needs a page rendered inside a book");
+  return book;
+}
+
+/** Whether to offer changes. The API refuses them regardless. */
+export function useCanEdit(): boolean {
+  return useActiveBook().canEdit;
 }
 
 /**
@@ -24,8 +43,7 @@ export function ActiveBook({ orgId, children }: { orgId: string; children: React
  * another tab may have switched books since this page was rendered.
  */
 export function useSend() {
-  const orgId = useContext(ActiveBookContext);
-  if (!orgId) throw new Error("useSend needs a page rendered inside a book");
-  return (url: string, method: "POST" | "PATCH" | "DELETE", body?: unknown) =>
-    send(orgId, url, method, body);
+  const { bookId } = useActiveBook();
+  return (url: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown) =>
+    send(bookId, url, method, body);
 }

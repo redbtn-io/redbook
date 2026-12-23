@@ -22,12 +22,18 @@ import type { Principal } from "../src/lib/session";
 const principal: Principal = { userId: "user-1", email: "george@redbtn.io", via: "cookie" };
 
 const finthrive: OrgMembership = {
+  bookId: "org-finthrive",
+  bookName: "org-finthrive",
+  permissions: ["book:view", "book:edit", "book:manage"],
   orgId: "org-finthrive",
   orgName: "FinThrive",
   orgSlug: "finthrive",
   isOwner: true,
 };
 const personal: OrgMembership = {
+  bookId: "org-personal",
+  bookName: "org-personal",
+  permissions: ["book:view", "book:edit", "book:manage"],
   orgId: "org-personal",
   orgName: "george@redbtn.io's book",
   orgSlug: "book-user-1",

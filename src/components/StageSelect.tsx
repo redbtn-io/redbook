@@ -4,7 +4,7 @@ import { useOptimistic, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Select } from "@redbtn/redstyle";
 
-import { useSend } from "@/components/ActiveBook";
+import { useCanEdit, useSend } from "@/components/ActiveBook";
 import { stageLabel, type PipelineConfig } from "@/lib/pipeline";
 
 /**
@@ -27,6 +27,7 @@ export function StageSelect({
   const [shown, setShown] = useOptimistic(stage);
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string>();
+  const canEdit = useCanEdit();
 
   function move(next: string) {
     setError(undefined);
@@ -39,6 +40,8 @@ export function StageSelect({
       });
     });
   }
+
+  if (!canEdit) return <>{stageLabel(pipeline, stage)}</>;
 
   // A stage dropped from config is still where this client is, so it stays
   // visible in its own picker instead of showing as some other stage.

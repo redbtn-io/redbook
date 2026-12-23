@@ -20,15 +20,13 @@
     workspace `appConfig.env`, because RedRun's redsecrets integration is
     build-time only and this is a runtime credential.
 
-- `@redbtn/redorg@^0.2.1`
-  - Organizations and membership. An org is a redBook TENANT: one org is one
-    shared book of business, and org membership is the access boundary for
-    every CRM record. Consumed as a LIBRARY (it is a mongoose package, not a
-    service) against redBook's own `redbook` database with the default `org_`
-    collection prefix, so its slugs are redBook-local and cannot collide with
-    another app's in the fleet directory.
-  - Used for: `getUserOrgs` (membership resolution on every request),
-    `getOrgBySlug`, `createOrg`, `getMember`, `getRoles`, `addMember`.
+- `@redbtn/redorg@0.23.0`
+  - Organizations, membership, and who may open each book. Consumed as a
+    LIBRARY (it is a mongoose package, not a service) against the shared
+    `redorg` directory.
+  - Used for: `listItemsForUser` (access on every request), `registerItem`,
+    `grantItem`, `revokeItem`, `updateItem`, `ensurePersonalOrg`, and the
+    org, member, and role calls.
 
 ## Evaluated but intentionally not adopted
 

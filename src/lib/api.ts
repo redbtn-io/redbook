@@ -1,13 +1,15 @@
 import "server-only";
 
+import { RedOrgError } from "@redbtn/redorg";
+
 import { getConfig } from "@/lib/config";
 import { resolveJwtSecret } from "@/lib/secrets";
 import { headerBagFromRequest, resolvePrincipal, type Principal } from "@/lib/session";
-import { isBookOrg, isOrgMember, resolveActiveOrg } from "@/lib/redorg";
+import { isBookOrg, isOrgMember, resolveActiveOrg, resolveBooks } from "@/lib/redorg";
 import { ensureMigrated } from "@/lib/migrations";
 import { ensureSeeded } from "@/lib/seed";
 import { logError, logWarn } from "@/lib/logging";
-import type { OrgMembership } from "@/lib/authz";
+import { canInBook, type BookPermission, type OrgMembership } from "@/lib/authz";
 
 /**
  * The single authenticated entry point for every CRM route.
@@ -123,6 +125,7 @@ export function orgRefFromRequest(request: Request): string | null {
 export async function withOrg(
   request: Request,
   handler: (context: ApiContext) => Promise<Response>,
+  { needs = request.method === "GET" ? "book:view" : "book:edit" }: { needs?: BookPermission } = {},
 ): Promise<Response> {
   const auth = await authenticate(request);
   if (!auth.ok) return auth.response;
@@ -134,6 +137,10 @@ export async function withOrg(
     if (!resolved) {
       logWarn("Org access denied", { userId: auth.principal.userId, requestedOrgId });
       return errorResponse(403, "Forbidden");
+    }
+    // Here rather than in each route, so that no write can forget it.
+    if (!canInBook(resolved.membership, needs)) {
+      return errorResponse(403, "You can view this book but not change it");
     }
     // Starter data is seeded only into books redBook manages. The shared
     // directory also holds other apps' orgs, and seeding demo clients into
@@ -169,20 +176,56 @@ export async function withOrgScope(
   if (!auth.ok) return auth.response;
 
   try {
-    const resolved = await resolveActiveOrg(auth.principal, orgId);
-    if (!resolved || resolved.membership.orgId !== orgId) {
+    await ensureMigrated();
+    const memberships = await resolveBooks(auth.principal);
+    const inOrg = memberships.filter((membership) => membership.orgId === orgId);
+    // The book on screen when it is one of this org's, else the org's first.
+    const requested = orgRefFromRequest(request);
+    const membership = inOrg.find((book) => book.bookId === requested) ?? inOrg[0];
+    if (!membership) {
       logWarn("Org scope denied", { userId: auth.principal.userId, orgId });
       return errorResponse(403, "Forbidden");
     }
     return await handler({
       principal: auth.principal,
-      membership: resolved.membership,
-      memberships: resolved.memberships,
+      membership,
+      memberships,
       request,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     logError("Org-scoped request failed", { url: request.url, method: request.method, error: message });
+    return errorResponse(500, "Internal Server Error");
+  }
+}
+
+/**
+ * Authenticate and resolve ONE named book, for sharing and renaming it. A book
+ * the caller cannot open answers the same as one that does not exist. redOrg
+ * makes the final decision on every change; its refusals carry a message and
+ * status that are safe to pass on.
+ */
+export async function withBook(
+  request: Request,
+  bookId: string,
+  handler: (context: ApiContext) => Promise<Response>,
+): Promise<Response> {
+  const auth = await authenticate(request);
+  if (!auth.ok) return auth.response;
+
+  try {
+    await ensureMigrated();
+    const memberships = await resolveBooks(auth.principal);
+    const membership = memberships.find((book) => book.bookId === bookId);
+    if (!membership) return errorResponse(404, "Not Found");
+    if (!canInBook(membership, "book:manage")) {
+      return errorResponse(403, "You cannot manage this book");
+    }
+    return await handler({ principal: auth.principal, membership, memberships, request });
+  } catch (error) {
+    if (error instanceof RedOrgError) return errorResponse(error.statusCode, error.message);
+    const message = error instanceof Error ? error.message : "Unknown error";
+    logError("Book request failed", { url: request.url, method: request.method, error: message });
     return errorResponse(500, "Internal Server Error");
   }
 }

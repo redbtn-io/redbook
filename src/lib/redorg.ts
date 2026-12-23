@@ -1,7 +1,13 @@
 import "server-only";
 
 import { Types } from "mongoose";
-import { createRedOrg, type RedOrgInstance } from "@redbtn/redorg";
+import {
+  createRedOrg,
+  itemPrincipalForUser,
+  REDBOOK_ROLE_BINDINGS,
+  type ItemVisibility,
+  type RedOrgInstance,
+} from "@redbtn/redorg";
 
 import { getConfig } from "@/lib/config";
 import { connectMongo } from "@/lib/mongo";
@@ -13,9 +19,10 @@ import type { Principal } from "@/lib/session";
 /**
  * redBook's organization layer, powered by `@redbtn/redorg`.
  *
- * An org is a TENANT: one org is one shared book of business, visible to
- * every member of that org. This is the access boundary for the whole app —
- * `ownerId`/`createdBy` on a record is authorship for audit, not permission.
+ * An org owns books. redOrg's item register says which books exist, whether a
+ * book is open to its whole org or private, and who has been given access.
+ * That answer is the access boundary for the whole app; `createdBy` on a
+ * record is authorship for audit, not permission.
  *
  * redOrg is consumed as a LIBRARY (it is a mongoose package, not a service),
  * pointed at the SHARED ecosystem directory, the `redorg` database that
@@ -78,8 +85,16 @@ interface OrgDoc {
   status?: string;
 }
 
-function toMembership(org: OrgDoc, userId: string): OrgMembership {
+function toMembership(
+  org: OrgDoc,
+  userId: string,
+  book: { itemId: string; name: string },
+  permissions: string[],
+): OrgMembership {
   return {
+    bookId: book.itemId,
+    bookName: book.name,
+    permissions,
     orgId: String(org._id),
     orgName: org.name || "Untitled org",
     orgSlug: org.slug || "",
@@ -87,24 +102,33 @@ function toMembership(org: OrgDoc, userId: string): OrgMembership {
   };
 }
 
+/** How redOrg's item register names a book. */
+export function bookRef(bookId: string) {
+  return { app: "book", type: "book", itemId: bookId };
+}
+
 /**
- * Every org this principal actually belongs to, from the shared directory.
+ * Every book this principal may open, with what they may do in each.
  *
- * This is the ONLY source of org authority in the app. A route never trusts
- * an `orgId` from the request until it has been matched against this list.
+ * This is the ONLY source of authority in the app. A route never trusts a
+ * book or org id from the request until it has been matched against this list.
  *
- * Directory orgs carry a lifecycle status (pending, active, suspended) that
- * the old silo never had. Only active orgs are books: a pending org is an
- * unfinished signup in some other app, not a book of business, and a
- * suspended one is closed on purpose. Pre-lifecycle documents with no
- * status at all count as active, which is what the bridged silo orgs were
- * normalized to during migration.
+ * Only active orgs count. A pending org is an unfinished signup in some other
+ * app, and a suspended one is closed on purpose.
  */
-export async function resolveMemberships(principal: Principal): Promise<OrgMembership[]> {
-  const orgs = (await getRedOrg().getUserOrgs(principal.userId)) as unknown as OrgDoc[];
-  return orgs
-    .filter((org) => !org.status || org.status === "active")
-    .map((org) => toMembership(org, principal.userId));
+export async function resolveBooks(principal: Principal): Promise<OrgMembership[]> {
+  const redOrg = getRedOrg();
+  const [orgs, books] = await Promise.all([
+    redOrg.getUserOrgs(principal.userId) as unknown as Promise<OrgDoc[]>,
+    redOrg.listItemsForUser(principal.userId, { app: "book", type: "book" }),
+  ]);
+  const active = new Map(
+    orgs.filter((org) => !org.status || org.status === "active").map((org) => [String(org._id), org]),
+  );
+  return books.flatMap(({ item, permissions }) => {
+    const org = active.get(String(item.organizationId));
+    return org ? [toMembership(org, principal.userId, item, permissions)] : [];
+  });
 }
 
 // ------------------------------------------------- redBook-managed books
@@ -113,17 +137,17 @@ interface BookOrgDoc {
   orgId: string;
   source: string;
   createdAt: string;
+  /** Set once the book is in redOrg and the people who could open it still can. */
+  registeredAt?: string;
 }
 
 /**
  * The registry of orgs redBook manages as books, kept in redBook's OWN
  * database (collection `book_orgs`). The directory holds every org in the
- * estate, including orgs created by other apps for other purposes. Those
- * orgs are real memberships and appear in the switcher, but redBook only
- * seeds starter clients into books it created or that were bridged in the
- * Epic 1 migration, and only prefers them as the default landing book.
- * Seeding demo clients into another app's org would be vandalism, not
- * integration.
+ * estate, including orgs created by other apps for other purposes. redBook
+ * only seeds starter clients into books it created or that were bridged in
+ * the Epic 1 migration. Seeding demo clients into another app's org would be
+ * vandalism, not integration.
  */
 async function bookOrgsCollection() {
   const db = await connectMongo();
@@ -157,6 +181,157 @@ export async function markBookOrg(orgId: string, source: string): Promise<void> 
   );
 }
 
+// ------------------------------------------------- books in the register
+
+/** Put an org's first book in the register. It takes the org's id. Safe to repeat. */
+async function registerFirstBook(org: OrgDoc, source: string): Promise<void> {
+  const orgId = String(org._id);
+  await getRedOrg().registerItem({
+    ...bookRef(orgId),
+    orgId,
+    name: org.name || "Untitled book",
+    url: `${getConfig().publicUrl}/?org=${orgId}`,
+    visibility: "private",
+    createdBy: String(org.ownerId),
+  });
+  await markBookOrg(orgId, source);
+}
+
+async function markRegistered(orgId: string): Promise<void> {
+  const collection = await bookOrgsCollection();
+  await collection.updateOne({ orgId }, { $set: { registeredAt: new Date().toISOString() } });
+}
+
+/**
+ * Register the books that existed before the register did.
+ *
+ * Books are private, so everyone who can open one today is given access by
+ * name first: the same viewing and editing they have now, and managing if
+ * their role let them manage the org's members. Owners and admins always have
+ * full access and need nothing written.
+ *
+ * It runs once per book and then leaves it alone, so a person whose access is
+ * later taken away does not get it back. A book that fails is logged and
+ * tried again without holding up the others.
+ */
+export async function registerExistingBooks(orgIdsWithRecords: readonly string[]): Promise<void> {
+  const redOrg = getRedOrg();
+  const collection = await bookOrgsCollection();
+  const known = await collection.find({}).toArray();
+  const done = new Set(known.filter((book) => book.registeredAt).map((book) => book.orgId));
+  const waiting = new Set([...known.map((book) => book.orgId), ...orgIdsWithRecords]);
+
+  for (const orgId of waiting) {
+    if (done.has(orgId)) continue;
+    try {
+      const org = (await redOrg.getOrg(orgId)) as unknown as OrgDoc | null;
+      if (!org) throw new Error("The org is not in the directory");
+      await registerFirstBook(org, "records");
+      for (const member of await listOrgMembers(orgId, { strict: true })) {
+        const full = member.isOwner || member.roleSlugs.some((slug) => slug === "owner" || slug === "admin");
+        if (full || member.status !== "active") continue;
+        const permissions = await redOrg.getUserPermissions("org", orgId, member.userId);
+        await redOrg.grantItem(
+          {
+            ...bookRef(orgId),
+            principal: itemPrincipalForUser(member.userId),
+            permissions: [
+              "book:view",
+              "book:edit",
+              ...(permissions.includes("org:manage_members") ? ["book:manage"] : []),
+            ],
+          },
+          String(org.ownerId),
+        );
+      }
+      await markRegistered(orgId);
+      logInfo("Registered an existing book", { orgId });
+    } catch (error) {
+      logWarn("Could not register an existing book", {
+        orgId,
+        error: error instanceof Error ? error.message : "unknown error",
+      });
+    }
+  }
+}
+
+/** Orgs where this person may start a book: any org role that can edit an open book. */
+export async function listOrgsForNewBook(
+  principal: Principal,
+): Promise<Array<{ orgId: string; orgName: string }>> {
+  if (!getConfig().multipleBooks) return [];
+  const redOrg = getRedOrg();
+  const orgs = ((await redOrg.getUserOrgs(principal.userId)) as unknown as OrgDoc[]).filter(
+    (org) => !org.status || org.status === "active",
+  );
+  const allowed = await Promise.all(
+    orgs.map(async (org) => {
+      if (String(org.ownerId ?? "") === principal.userId) return true;
+      const orgId = String(org._id);
+      const [member, roles] = await Promise.all([
+        redOrg.getMember("org", orgId, principal.userId),
+        orgRoles(orgId),
+      ]);
+      const held = new Set(((member as unknown as MemberDoc | null)?.roleIds ?? []).map(String));
+      return roles.some(
+        (role) => held.has(String(role._id)) && bookPermissionsForRole(role.slug ?? "").includes("book:edit"),
+      );
+    }),
+  );
+  return orgs
+    .filter((_, index) => allowed[index])
+    .map((org) => ({ orgId: String(org._id), orgName: org.name || "Untitled org" }));
+}
+
+/** Start another book in an org. The caller has already been allowed to. */
+export async function createBook(
+  orgId: string,
+  name: string,
+  visibility: ItemVisibility,
+  principal: Principal,
+): Promise<string> {
+  const bookId = String(new Types.ObjectId());
+  await getRedOrg().registerItem({
+    ...bookRef(bookId),
+    orgId,
+    name,
+    url: `${getConfig().publicUrl}/?org=${bookId}`,
+    visibility,
+    createdBy: principal.userId,
+  });
+  logInfo("Book created", { orgId, bookId, actorId: principal.userId });
+  return bookId;
+}
+
+/** What a role gives on a book. A custom role starts with viewing. */
+export function bookPermissionsForRole(roleSlug: string): string[] {
+  return REDBOOK_ROLE_BINDINGS.find((role) => role.roleSlug === roleSlug)?.permissions ?? ["book:view"];
+}
+
+export interface BookGrant {
+  principal: string;
+  permissions: string[];
+}
+
+/** Who has been given access to a book, and the org's teams that could be. */
+export async function loadBookSharing(
+  membership: OrgMembership,
+  principal: Principal,
+): Promise<{ visibility: ItemVisibility; grants: BookGrant[]; teams: Array<{ id: string; name: string }> }> {
+  const redOrg = getRedOrg();
+  const ref = bookRef(membership.bookId);
+  const [item, grants, teams] = await Promise.all([
+    redOrg.getItem(ref),
+    redOrg.listItemGrants(ref, principal.userId),
+    redOrg.getOrgTeams(membership.orgId),
+  ]);
+  return {
+    visibility: item?.visibility ?? "private",
+    grants: grants.map((grant) => ({ principal: grant.principal, permissions: [...grant.permissions] })),
+    teams: teams.map((team) => ({ id: String(team._id), name: team.name })),
+  };
+}
+
 // ------------------------------------------------------- pending membership
 
 interface PendingMember {
@@ -167,6 +342,8 @@ interface PendingMember {
   roleSlug?: string;
   /** userId of the org member who created the seat, for the audit trail. */
   invitedBy?: string;
+  /** The book the seat is for. Absent means the org's first book. */
+  bookId?: string;
 }
 
 /**
@@ -187,7 +364,7 @@ async function pendingCollection() {
 export async function addPendingMember(
   email: string,
   orgId: string,
-  options?: { roleSlug?: string; invitedBy?: string },
+  options?: { roleSlug?: string; invitedBy?: string; bookId?: string },
 ): Promise<void> {
   const collection = await pendingCollection();
   const normalized = email.toLowerCase();
@@ -195,11 +372,12 @@ export async function addPendingMember(
     { email: normalized, orgId },
     {
       $setOnInsert: { email: normalized, orgId, createdAt: new Date().toISOString() },
-      ...(options?.roleSlug || options?.invitedBy
+      ...(options?.roleSlug || options?.invitedBy || options?.bookId
         ? {
             $set: {
               ...(options.roleSlug ? { roleSlug: options.roleSlug } : {}),
               ...(options.invitedBy ? { invitedBy: options.invitedBy } : {}),
+              ...(options.bookId ? { bookId: options.bookId } : {}),
             },
           }
         : {}),
@@ -238,19 +416,19 @@ export async function removePendingMember(orgId: string, email: string): Promise
 }
 
 /**
- * Convert a pending row into real membership when its person finally appears.
- * Returns the org they joined, if any.
+ * Convert a pending row into real membership when its person finally appears,
+ * and give them the book the seat was for. Whether they joined anything.
  */
-async function claimPendingMembership(principal: Principal): Promise<OrgMembership | null> {
+async function claimPendingMembership(principal: Principal): Promise<boolean> {
   const collection = await pendingCollection();
   const pending = await collection.findOne({ email: principal.email.toLowerCase() });
-  if (!pending) return null;
+  if (!pending) return false;
 
   const redOrg = getRedOrg();
   const org = (await redOrg.getOrg(pending.orgId)) as unknown as OrgDoc | null;
   if (!org) {
     await collection.deleteOne({ email: pending.email, orgId: pending.orgId });
-    return null;
+    return false;
   }
 
   await addMemberToOrg(
@@ -259,12 +437,26 @@ async function claimPendingMembership(principal: Principal): Promise<OrgMembersh
     String(org.ownerId ?? principal.userId),
     pending.roleSlug || "member",
   );
+  // Given on the inviter's authority as it stands now, so a seat left behind
+  // by someone who has since lost the book opens nothing.
+  await giveBookAccess(
+    pending.bookId ?? pending.orgId,
+    principal.userId,
+    pending.roleSlug || "member",
+    pending.invitedBy ?? String(org.ownerId ?? ""),
+  );
   await collection.deleteOne({ email: pending.email, orgId: pending.orgId });
   logInfo("Pending member claimed their seat", { orgId: pending.orgId, email: pending.email });
-  return toMembership(org, principal.userId);
+  return true;
 }
 
 // ------------------------------------------------------------- bootstrapping
+
+/** Their membership, unless they left. redOrg keeps the record of someone who did. */
+async function currentMember(orgId: string, userId: string): Promise<MemberDoc | null> {
+  const member = (await getRedOrg().getMember("org", orgId, userId)) as unknown as MemberDoc | null;
+  return member && member.status !== "left" ? member : null;
+}
 
 /** Add a user to an org with the given role, tolerating an existing membership. */
 async function addMemberToOrg(
@@ -275,8 +467,7 @@ async function addMemberToOrg(
 ): Promise<void> {
   const redOrg = getRedOrg();
   try {
-    const existing = await redOrg.getMember("org", orgId, userId);
-    if (existing) return;
+    if (await currentMember(orgId, userId)) return;
     const roles = (await redOrg.getRoles("org", orgId)) as unknown as Array<{ _id: unknown; slug?: string }>;
     const role =
       roles.find((candidate) => candidate.slug === roleSlug) ??
@@ -285,6 +476,31 @@ async function addMemberToOrg(
   } catch (error) {
     logWarn("Could not add org member", {
       orgId,
+      userId,
+      error: error instanceof Error ? error.message : "unknown error",
+    });
+  }
+}
+
+/** Give a new member the book they were invited to. Logged rather than thrown: they are in the org either way. */
+async function giveBookAccess(
+  bookId: string,
+  userId: string,
+  roleSlug: string,
+  actorId: string,
+): Promise<void> {
+  try {
+    await getRedOrg().grantItem(
+      {
+        ...bookRef(bookId),
+        principal: itemPrincipalForUser(userId),
+        permissions: bookPermissionsForRole(roleSlug),
+      },
+      actorId,
+    );
+  } catch (error) {
+    logWarn("Could not give a new member access to the book", {
+      bookId,
       userId,
       error: error instanceof Error ? error.message : "unknown error",
     });
@@ -302,7 +518,7 @@ async function addMemberToOrg(
  * default org does not exist yet (a new deployment), never in production:
  * the FinThrive org was bridged into the shared directory by migration.
  */
-async function createDefaultOrg(principal: Principal): Promise<OrgMembership> {
+async function createDefaultOrg(principal: Principal): Promise<void> {
   const config = getConfig();
   const redOrg = getRedOrg();
 
@@ -315,12 +531,15 @@ async function createDefaultOrg(principal: Principal): Promise<OrgMembership> {
     ownerId,
   );
   const orgId = String((org as unknown as OrgDoc)._id);
-  await markBookOrg(orgId, "bootstrap");
+  await registerFirstBook(org as unknown as OrgDoc, "bootstrap");
 
   for (const email of config.orgMemberEmails) {
     const userId = resolved.get(email);
     if (userId) {
-      if (userId !== ownerId) await addMemberToOrg(orgId, userId, ownerId);
+      if (userId !== ownerId) {
+        await addMemberToOrg(orgId, userId, ownerId);
+        await giveBookAccess(orgId, userId, "member", ownerId);
+      }
     } else {
       await addPendingMember(email, orgId);
     }
@@ -333,74 +552,61 @@ async function createDefaultOrg(principal: Principal): Promise<OrgMembership> {
     seated: [...resolved.keys()],
     pending: config.orgMemberEmails.filter((email) => !resolved.has(email)),
   });
-  return toMembership(org as unknown as OrgDoc, principal.userId);
+  await markRegistered(orgId);
+}
+
+/** Find or start the caller's own book, for someone who can open no other. */
+async function startFirstBook(principal: Principal): Promise<void> {
+  if (await claimPendingMembership(principal)) return;
+
+  const config = getConfig();
+  const redOrg = getRedOrg();
+  const existing = (await redOrg.getOrgBySlug(config.defaultOrgSlug)) as unknown as OrgDoc | null;
+  if (!existing) {
+    await createDefaultOrg(principal);
+    return;
+  }
+  // The default org exists but this principal cannot open its book. Joining
+  // is NOT automatic: that would make every ecosystem account a member of
+  // George's book. They get the one personal space every app shares.
+  const { org } = await redOrg.ensurePersonalOrg(principal.userId, { name: `${principal.email}'s book` });
+  await registerFirstBook(org as unknown as OrgDoc, "bootstrap");
+  await markRegistered(String(org._id));
 }
 
 /**
- * Resolve the org a request operates in.
+ * Resolve the book a request operates in.
  *
- * Order matters: real memberships first, then a pending seat being claimed,
- * then the shared default org, and only then a fresh bootstrap. Anything else
- * risks a second org being created for someone who should have joined the
- * existing one.
+ * `requestedRef` may be a book id, or an org slug, which means that org's
+ * first book (header, query parameter, or cookie, resolved by the caller). It
+ * is honoured only when it names a book the principal may open. An id must
+ * match exactly: a write aimed at a book someone has just lost must fail, not
+ * land in another one.
  *
- * `requestedRef` may be an org id or an org slug (the redSocial selection
- * pattern: header, query parameter, or cookie, resolved by the caller). It
- * is honoured only when it names an org the principal actually belongs to.
- * With no explicit ref, the default is the principal's own redBook-managed
- * book when they have one, which keeps a person landing in their book
- * rather than in whichever directory org sorts first.
+ * With no ref, the default is a book in an org the principal owns, which
+ * keeps a person landing in their own book.
  */
 export async function resolveActiveOrg(
   principal: Principal,
   requestedRef?: string | null,
 ): Promise<{ membership: OrgMembership; memberships: OrgMembership[] } | null> {
-  let memberships = await resolveMemberships(principal);
-
+  let memberships = await resolveBooks(principal);
   if (memberships.length === 0) {
-    const claimed = await claimPendingMembership(principal);
-    if (claimed) {
-      memberships = await resolveMemberships(principal);
-    } else {
-      const config = getConfig();
-      const existing = (await getRedOrg().getOrgBySlug(config.defaultOrgSlug)) as unknown as OrgDoc | null;
-      if (existing) {
-        // The default org exists but this principal is not in it. Joining is
-        // NOT automatic: that would make every ecosystem account a member of
-        // George's book. They get their own org instead.
-        if (config.orgMemberEmails.includes(principal.email.toLowerCase())) {
-          await addMemberToOrg(String(existing._id), principal.userId, String(existing.ownerId ?? principal.userId));
-          memberships = await resolveMemberships(principal);
-        } else {
-          const { org } = await getRedOrg().createOrg(
-            { name: `${principal.email}'s book`, slug: `book-${principal.userId.slice(-8)}` },
-            principal.userId,
-          );
-          await markBookOrg(String((org as unknown as OrgDoc)._id), "bootstrap");
-          memberships = [toMembership(org as unknown as OrgDoc, principal.userId)];
-        }
-      } else {
-        memberships = [await createDefaultOrg(principal)];
-      }
-    }
+    await startFirstBook(principal);
+    memberships = await resolveBooks(principal);
   }
-
   if (memberships.length === 0) return null;
 
   if (requestedRef) {
-    const match = memberships.find(
-      (membership) => membership.orgId === requestedRef || membership.orgSlug === requestedRef,
-    );
-    if (!match) return null;
-    return { membership: match, memberships };
+    const inOrg = memberships.filter((membership) => membership.orgSlug === requestedRef);
+    const match =
+      memberships.find((membership) => membership.bookId === requestedRef) ??
+      inOrg.find((membership) => membership.bookId === membership.orgId) ??
+      inOrg[0];
+    return match ? { membership: match, memberships } : null;
   }
 
-  const bookOrgIds = await listBookOrgIds();
-  const preferred =
-    memberships.find((membership) => bookOrgIds.has(membership.orgId) && membership.isOwner) ??
-    memberships.find((membership) => bookOrgIds.has(membership.orgId)) ??
-    memberships[0];
-  return { membership: preferred, memberships };
+  return { membership: memberships.find((membership) => membership.isOwner) ?? memberships[0], memberships };
 }
 
 // ---------------------------------------------------------- members surface
@@ -440,7 +646,7 @@ async function orgRoles(orgId: string): Promise<RoleDoc[]> {
  */
 export async function isOrgMember(orgId: string, userId: string): Promise<boolean> {
   if (!Types.ObjectId.isValid(userId)) return false;
-  return Boolean(await getRedOrg().getMember("org", orgId, userId));
+  return Boolean(await currentMember(orgId, userId));
 }
 
 /** The active org's real memberships, with people resolved from redauth. */
@@ -554,6 +760,7 @@ export async function inviteOrgMember(
   email: string,
   roleSlug: string,
   actor: Principal,
+  bookId: string,
 ): Promise<InviteOutcome> {
   const normalized = email.toLowerCase();
   const config = getConfig();
@@ -561,18 +768,18 @@ export async function inviteOrgMember(
   const userId = resolved.get(normalized);
 
   if (userId) {
-    const existing = await getRedOrg().getMember("org", orgId, userId);
-    if (existing) return { outcome: "already-member", userId };
+    if (await currentMember(orgId, userId)) return { outcome: "already-member", userId };
     await addMemberToOrg(orgId, userId, actor.userId, roleSlug);
     const created = await getRedOrg().getMember("org", orgId, userId);
     if (created) {
+      await giveBookAccess(bookId, userId, roleSlug, actor.userId);
       await recordOrgAudit("member:added", orgId, actor.userId, `Seated ${normalized} with role ${roleSlug}`, userId);
       logInfo("Org member seated by email", { orgId, email: normalized, roleSlug, actorId: actor.userId });
       return { outcome: "added", userId };
     }
   }
 
-  await addPendingMember(normalized, orgId, { roleSlug, invitedBy: actor.userId });
+  await addPendingMember(normalized, orgId, { roleSlug, invitedBy: actor.userId, bookId });
   await recordOrgAudit("invite:created", orgId, actor.userId, `Pending seat created for ${normalized} with role ${roleSlug}`);
   logInfo("Org pending seat created", { orgId, email: normalized, roleSlug, actorId: actor.userId });
   return { outcome: "pending" };

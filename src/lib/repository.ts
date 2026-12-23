@@ -6,7 +6,7 @@ import { getConfig } from "@/lib/config";
 import { connectMongo } from "@/lib/mongo";
 import { stageForStatus } from "@/lib/migration-plan";
 import { compareDue, stageLabel } from "@/lib/pipeline";
-import { requireOrgFilter, type OrgMembership } from "@/lib/authz";
+import { bookStamp, requireBookFilter, type OrgMembership } from "@/lib/authz";
 import type { Principal } from "@/lib/session";
 import type {
   BaseRecord,
@@ -27,7 +27,7 @@ import type {
  *
  * Every function takes a proven `OrgMembership` rather than a bare `orgId`.
  * That is deliberate: an `OrgMembership` can only be produced by
- * `resolveMemberships()` from a verified principal, so it is impossible to
+ * `resolveBooks()` from a verified principal, so it is impossible to
  * call a repository function against a tenant the caller has not been proven
  * to belong to. The org filter is merged into every query and every write.
  *
@@ -66,9 +66,9 @@ function toBase(doc: StoredBase) {
   };
 }
 
-/** Scope a filter to the proven org. Callers cannot bypass this. */
+/** Scope a filter to the proven book. Callers cannot bypass this. */
 function scoped<T extends Document>(membership: OrgMembership, extra: Filter<T> = {}): Filter<T> {
-  return { ...requireOrgFilter(membership), ...extra } as Filter<T>;
+  return { ...requireBookFilter(membership), ...extra } as Filter<T>;
 }
 
 /**
@@ -141,7 +141,7 @@ export async function createClient(
   const clients = await collection<StoredClient>("clients");
   const timestamp = nowIso();
   const doc = withoutUndefined({
-    orgId: membership.orgId,
+    ...bookStamp(membership),
     createdBy: principal.userId,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -259,7 +259,7 @@ export async function createContact(
   const contacts = await collection<StoredContact>("contacts");
   const timestamp = nowIso();
   const doc = {
-    orgId: membership.orgId,
+    ...bookStamp(membership),
     createdBy: principal.userId,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -329,7 +329,7 @@ export async function createNote(
   const notes = await collection<StoredNote>("notes");
   const timestamp = nowIso();
   const doc = {
-    orgId: membership.orgId,
+    ...bookStamp(membership),
     createdBy: principal.userId,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -407,7 +407,7 @@ export async function createInteraction(
   const interactions = await collection<StoredInteraction>("interactions");
   const timestamp = nowIso();
   const doc = {
-    orgId: membership.orgId,
+    ...bookStamp(membership),
     createdBy: principal.userId,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -518,7 +518,7 @@ export async function createFollowUp(
   const followUps = await collection<StoredFollowUp>("follow_ups");
   const timestamp = nowIso();
   const doc = withoutUndefined({
-    orgId: membership.orgId,
+    ...bookStamp(membership),
     createdBy: principal.userId,
     createdAt: timestamp,
     updatedAt: timestamp,

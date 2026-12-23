@@ -32,6 +32,9 @@ import type { Principal } from "@/lib/session";
  * and an org that already has clients only gets the marker backfilled.
  */
 const membership: OrgMembership = {
+  bookId: "org-1",
+  bookName: "org-1",
+  permissions: ["book:view", "book:edit", "book:manage"],
   orgId: "org-1",
   orgName: "FinThrive",
   orgSlug: "finthrive",

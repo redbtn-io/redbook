@@ -46,6 +46,7 @@ async function readError(response: Response): Promise<string> {
  */
 export function MembersView({
   orgId,
+  bookId,
   orgName,
   currentUserId,
   members,
@@ -55,6 +56,7 @@ export function MembersView({
   canManage,
 }: {
   orgId: string;
+  bookId: string;
   orgName: string;
   currentUserId: string;
   members: MemberRow[];
@@ -99,9 +101,10 @@ export function MembersView({
     if (!email) return;
     const ok = await run(
       () =>
+        // The book on screen is the one they are invited to, whatever another tab has open.
         fetch(`/api/orgs/${orgId}/members`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", "x-org": bookId },
           body: JSON.stringify({ email, roleSlug: inviteRole }),
         }),
       `Seat saved for ${email}.`,
@@ -148,7 +151,7 @@ export function MembersView({
       <div>
         <h1 className="text-2xl font-semibold text-text-primary">Members</h1>
         <p className="mt-1 text-sm text-text-secondary">
-          Who can see and work in {orgName}, and the seats still waiting to be claimed.
+          Everyone in {orgName}, and the seats still waiting to be claimed.
         </p>
       </div>
 
@@ -275,7 +278,7 @@ export function MembersView({
 
       {canInvite ? (
         <Card className="p-4 sm:p-6">
-          <h2 className="font-semibold text-text-primary">Invite or seat a member</h2>
+          <h2 className="font-semibold text-text-primary">Invite to this book</h2>
           <form onSubmit={invite} className="mt-4 space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <Input
@@ -296,8 +299,8 @@ export function MembersView({
               </div>
             </div>
             <p className="text-sm text-text-secondary">
-              How seats work: if that email already has a redbtn account, the person joins this
-              book right away. If not, the seat waits as pending and converts the first time
+              How seats work: if that email already has a redbtn account, the person joins
+              {" "}{orgName} and this book right away. If not, the seat waits as pending and converts the first time
               anyone signs in with that exact email. A seat does not verify who the person is,
               so only use real work emails of people you trust, never a placeholder.
             </p>

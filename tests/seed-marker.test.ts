@@ -19,8 +19,8 @@ beforeEach(async () => {
 });
 afterEach(() => close());
 
-const org = { orgId: "org-a", orgName: "A", orgSlug: "a", isOwner: true };
-const otherOrg = { orgId: "org-b", orgName: "B", orgSlug: "b", isOwner: true };
+const org = { bookId: "org-a", bookName: "A", permissions: ["book:view", "book:edit", "book:manage"], orgId: "org-a", orgName: "A", orgSlug: "a", isOwner: true };
+const otherOrg = { bookId: "org-b", bookName: "B", permissions: ["book:view", "book:edit", "book:manage"], orgId: "org-b", orgName: "B", orgSlug: "b", isOwner: true };
 const george = { userId: "george", email: "george@example.com", via: "cookie" as const };
 
 async function deleteEveryClient() {

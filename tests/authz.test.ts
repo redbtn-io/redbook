@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   canDeleteClient,
-  orgFilter,
   ownsResource,
+  requireBookFilter,
   requireOrgAccess,
-  requireOrgFilter,
   requireOwnership,
   type OrgMembership,
 } from "@/lib/authz";
@@ -14,12 +13,18 @@ import type { Principal } from "@/lib/session";
 const principal: Principal = { userId: "user-1", email: "josh@example.com", via: "cookie" };
 
 const finthrive: OrgMembership = {
+  bookId: "org-finthrive",
+  bookName: "org-finthrive",
+  permissions: ["book:view", "book:edit", "book:manage"],
   orgId: "org-finthrive",
   orgName: "FinThrive",
   orgSlug: "finthrive",
   isOwner: false,
 };
 const otherOrg: OrgMembership = {
+  bookId: "org-rival",
+  bookName: "org-rival",
+  permissions: ["book:view", "book:edit", "book:manage"],
   orgId: "org-rival",
   orgName: "Rival Co",
   orgSlug: "rival",
@@ -58,16 +63,23 @@ describe("requireOrgAccess", () => {
   });
 });
 
-describe("orgFilter", () => {
-  it("derives the filter from a proven membership", () => {
-    expect(orgFilter(finthrive)).toEqual({ orgId: "org-finthrive" });
+describe("requireBookFilter", () => {
+  it("lets only an org's first book match records from before books had ids", () => {
+    expect(requireBookFilter(finthrive)).toEqual({
+      orgId: "org-finthrive",
+      bookId: { $in: ["org-finthrive", null] },
+    });
+    expect(requireBookFilter({ ...finthrive, bookId: "book-2" })).toEqual({
+      orgId: "org-finthrive",
+      bookId: "book-2",
+    });
   });
 
   it("throws rather than returning an unscoped filter", () => {
     // An accidental `{}` here would read every tenant's records at once.
-    expect(() => requireOrgFilter(null)).toThrow();
-    expect(() => requireOrgFilter({ ...finthrive, orgId: "" })).toThrow();
-    expect(requireOrgFilter(finthrive)).toEqual({ orgId: "org-finthrive" });
+    expect(() => requireBookFilter(null)).toThrow();
+    expect(() => requireBookFilter({ ...finthrive, orgId: "" })).toThrow();
+    expect(() => requireBookFilter({ ...finthrive, bookId: "" })).toThrow();
   });
 });
 
@@ -92,18 +104,8 @@ describe("authorship helpers", () => {
 });
 
 describe("canDeleteClient", () => {
-  it("allows the org owner with no directory permissions resolved", () => {
-    expect(canDeleteClient(otherOrg, [])).toBe(true);
-  });
-
-  it("allows a member whose role carries org:manage_members (the admin grant)", () => {
-    expect(canDeleteClient(finthrive, ["org:invite_members", "org:manage_members"])).toBe(true);
-  });
-
-  it("refuses an ordinary member, even one who can invite", () => {
-    // Client deletion cascades to every child record, so it is held to the
-    // member-management standard, not the editing standard every member has.
-    expect(canDeleteClient(finthrive, [])).toBe(false);
-    expect(canDeleteClient(finthrive, ["org:invite_members"])).toBe(false);
+  it("needs manage on the book, whoever owns the org", () => {
+    expect(canDeleteClient(finthrive)).toBe(true);
+    expect(canDeleteClient({ ...otherOrg, permissions: ["book:view", "book:edit"] })).toBe(false);
   });
 });

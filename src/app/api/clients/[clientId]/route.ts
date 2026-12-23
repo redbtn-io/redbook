@@ -3,7 +3,6 @@ import { canDeleteClient } from "@/lib/authz";
 import { getConfig } from "@/lib/config";
 import { validateClient } from "@/lib/crm";
 import { logInfo } from "@/lib/logging";
-import { getOrgPermissions } from "@/lib/redorg";
 import {
   deleteClient,
   getClient,
@@ -61,7 +60,7 @@ export async function PATCH(request: Request, { params }: Params): Promise<Respo
 
 /**
  * Deleting a client cascades to its contacts, notes, interactions, and follow-ups, so
- * unlike the child record deletes it is gated: owner and admin roles only
+ * unlike the child record deletes it needs `book:manage`
  * (`canDeleteClient`), refused here on the API as well as hidden in the UI,
  * because a hidden button is not a permission.
  *
@@ -75,9 +74,8 @@ export async function PATCH(request: Request, { params }: Params): Promise<Respo
 export async function DELETE(request: Request, { params }: Params): Promise<Response> {
   const { clientId } = await params;
   return withOrg(request, async ({ membership, principal }) => {
-    const permissions = await getOrgPermissions(membership.orgId, principal.userId);
-    if (!canDeleteClient(membership, permissions)) {
-      return errorResponse(403, "Only an org owner or admin can delete a client");
+    if (!canDeleteClient(membership)) {
+      return errorResponse(403, "You need to manage this book to delete a client");
     }
     const client = await getClient(membership, clientId);
     if (!client) return errorResponse(404, "Not Found");

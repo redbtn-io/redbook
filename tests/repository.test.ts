@@ -27,8 +27,8 @@ beforeEach(async () => {
 });
 afterEach(() => close());
 
-const org = { orgId: "org-a", orgName: "A", orgSlug: "a", isOwner: true };
-const otherOrg = { orgId: "org-b", orgName: "B", orgSlug: "b", isOwner: true };
+const org = { bookId: "org-a", bookName: "A", permissions: ["book:view", "book:edit", "book:manage"], orgId: "org-a", orgName: "A", orgSlug: "a", isOwner: true };
+const otherOrg = { bookId: "org-b", bookName: "B", permissions: ["book:view", "book:edit", "book:manage"], orgId: "org-b", orgName: "B", orgSlug: "b", isOwner: true };
 const george = { userId: "george", email: "george@example.com", via: "cookie" as const };
 
 const lead = (input: Partial<ClientInput> = {}) =>
@@ -89,6 +89,29 @@ describe("pipeline stage", () => {
     await expect(move).rejects.toThrow("write failed");
     db = real;
     expect((await getClient(org, client.id))?.pipelineStage).toBe("gathered");
+  });
+});
+
+describe("two books in one org", () => {
+  const second = { ...org, bookId: "book-2", bookName: "Second" };
+
+  it("never share a record", async () => {
+    const first = await lead({ name: "First" });
+    const other = await createClient(second, george, { name: "Other", status: "prospect", tags: [] });
+    await createFollowUp(second, george, other.id, { text: "Call", done: false });
+
+    expect((await listClients(org)).map((client) => client.name)).toEqual(["First"]);
+    expect((await listClients(second)).map((client) => client.name)).toEqual(["Other"]);
+    expect(await listOpenFollowUps(org)).toEqual([]);
+    expect(await getClient(org, other.id)).toBeNull();
+    expect(await updateClient(second, george, first.id, { name: "Taken" })).toBeNull();
+    expect(await deleteClient(second, first.id)).toBe(false);
+  });
+
+  it("leaves records from before book ids with the first book", async () => {
+    await db.collection("clients").insertOne({ orgId: "org-a", name: "Old", status: "active", pipelineStage: "recurring" });
+    expect((await listClients(org)).map((client) => client.name)).toEqual(["Old"]);
+    expect(await listClients(second)).toEqual([]);
   });
 });
 
