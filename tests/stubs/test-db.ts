@@ -93,6 +93,7 @@ function memoryDb() {
           const doc = docs.find((entry) => matches(entry, filter));
           return doc ? structuredCloneKeepingIds(doc) : null;
         },
+        countDocuments: async (filter: Doc = {}) => docs.filter((doc) => matches(doc, filter)).length,
         async insertOne(doc: Doc) {
           const _id = doc._id ?? new ObjectId();
           docs.push(structuredCloneKeepingIds({ _id, ...doc }));
@@ -117,9 +118,10 @@ function memoryDb() {
         async findOneAndUpdate(
           filter: Doc,
           update: Record<string, Doc>,
-          options: { returnDocument: "before" | "after" },
+          options: { returnDocument: "before" | "after"; upsert?: boolean },
         ) {
           const doc = docs.find((entry) => matches(entry, filter));
+          if (!doc && options.upsert) await this.updateOne(filter, update, options);
           if (!doc) return null;
           const before = structuredCloneKeepingIds(doc);
           apply(doc, update);

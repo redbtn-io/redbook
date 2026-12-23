@@ -70,6 +70,7 @@ async function ensureIndexes(db: Db): Promise<void> {
         { unique: true, partialFilterExpression: { legacyIndex: { $exists: true } } },
       ),
       db.collection("org_pending_members").createIndex({ email: 1 }),
+      db.collection("seed_state").createIndex({ orgId: 1 }, { unique: true }),
     ]);
   } catch {
     // A read-only or already-indexed database must not stop the app booting.

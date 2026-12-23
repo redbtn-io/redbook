@@ -199,8 +199,11 @@ a community hospital in an RFP). Each has contacts, a pinned note, and logged
 interactions — two with full transcripts. All of it is invented, with
 `example.com` contact details.
 
-Seeding runs only when the org has zero clients, so deleting a seeded record
-does not bring it back. Set `REDBOOK_AUTOSEED=false` to disable.
+An org is seeded at most once. The `seed_state` collection holds one marker per
+org, claimed before anything is written, so deleting every client does not
+bring the demo data back. A marker written before a book is first opened keeps
+that book empty for real clients. Set `REDBOOK_AUTOSEED=false` to turn seeding
+off for every org.
 
 ## Development
 

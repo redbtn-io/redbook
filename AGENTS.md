@@ -21,8 +21,8 @@ GitHub `main` on `redbtn-io/redbook` is the deploy source of truth, full stop.
 ## Shape
 
 - Next.js app, MongoDB database `redbook` (clients, contacts, notes,
-  interactions, follow_ups collections, plus `org_pending_members` and
-  `book_orgs`).
+  interactions, follow_ups collections, plus `org_pending_members`,
+  `book_orgs`, and `seed_state`, the marker that an org has had its demo data).
 - Pipeline stages, open stages, and nudge windows are config, read from
   `REDBOOK_PIPELINE_*` and `REDBOOK_*_NUDGE_DAYS` with defaults in
   `src/lib/pipeline.ts`. Do not hard code a stage key or a number of days.
