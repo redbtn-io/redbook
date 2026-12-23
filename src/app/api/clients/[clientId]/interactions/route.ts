@@ -1,4 +1,4 @@
-import { errorResponse, json, readJsonBody, withOrg } from "@/lib/api";
+import { errorResponse, json, readJsonBody, refuseOwner, withOrg } from "@/lib/api";
 import { validateInteraction, type InteractionInput } from "@/lib/crm";
 import { createInteraction, getClient, listInteractions } from "@/lib/repository";
 
@@ -22,6 +22,11 @@ export async function POST(request: Request, { params }: Params): Promise<Respon
     if (!body.ok) return errorResponse(400, body.error);
     const validated = validateInteraction(body.value);
     if (!validated.ok) return errorResponse(400, validated.error);
+    for (const followUp of validated.value.followUps ?? []) {
+      if (typeof followUp === "string") continue;
+      const refused = await refuseOwner(membership, followUp.owner);
+      if (refused) return refused;
+    }
     const interaction = await createInteraction(
       membership,
       principal,

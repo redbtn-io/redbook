@@ -62,6 +62,13 @@ async function ensureIndexes(db: Db): Promise<void> {
       db.collection("contacts").createIndex({ orgId: 1, clientId: 1 }),
       db.collection("notes").createIndex({ orgId: 1, clientId: 1, createdAt: -1 }),
       db.collection("interactions").createIndex({ orgId: 1, clientId: 1, occurredAt: -1 }),
+      db.collection("follow_ups").createIndex({ orgId: 1, clientId: 1 }),
+      db.collection("follow_ups").createIndex({ orgId: 1, done: 1, dueDate: 1 }),
+      // One record per migrated string, even if two containers migrate at once.
+      db.collection("follow_ups").createIndex(
+        { interactionId: 1, legacyIndex: 1 },
+        { unique: true, partialFilterExpression: { legacyIndex: { $exists: true } } },
+      ),
       db.collection("org_pending_members").createIndex({ email: 1 }),
       db.collection("seed_state").createIndex({ orgId: 1 }, { unique: true }),
     ]);

@@ -1,13 +1,15 @@
 import { Shell } from "@/components/Shell";
 import { Landing } from "@/components/Landing";
-import { ClientsView, type ClientWithStats } from "@/components/ClientsView";
+import { ClientsView } from "@/components/ClientsView";
 import { getPrincipal } from "@/lib/server-session";
 import { getConfig, signInUrl } from "@/lib/config";
 import { safeNextPath } from "@/lib/next-path";
 import { resolvePageOrg } from "@/lib/active-org";
-import { isBookOrg } from "@/lib/redorg";
+import { loadDashboard } from "@/lib/due-queue";
+import { memberOptions } from "@/lib/members";
+import { ensureMigrated } from "@/lib/migrations";
+import { isBookOrg, listOrgMembers } from "@/lib/redorg";
 import { ensureSeeded } from "@/lib/seed";
-import { listClients, summarizeClients } from "@/lib/repository";
 
 /**
  * Root is the one public page: a visitor with no session gets a short landing
@@ -48,24 +50,15 @@ export default async function HomePage({
   }
 
   const { membership, memberships } = resolved;
+  await ensureMigrated();
   if (await isBookOrg(membership.orgId)) {
     await ensureSeeded(membership, principal);
   }
 
-  const [clients, summaries] = await Promise.all([
-    listClients(membership),
-    summarizeClients(membership),
+  const [{ clients, queue, today }, members] = await Promise.all([
+    loadDashboard(membership),
+    listOrgMembers(membership.orgId),
   ]);
-
-  const withStats: ClientWithStats[] = clients.map((client) => ({
-    ...client,
-    stats: summaries.get(client.id) ?? {
-      clientId: client.id,
-      contactCount: 0,
-      noteCount: 0,
-      interactionCount: 0,
-    },
-  }));
 
   return (
     <Shell
@@ -75,7 +68,15 @@ export default async function HomePage({
       orgs={memberships}
       activeOrgId={membership.orgId}
     >
-      <ClientsView initialClients={withStats} orgName={membership.orgName} />
+      <ClientsView
+        clients={clients}
+        queue={queue}
+        orgName={membership.orgName}
+        members={memberOptions(members)}
+        currentUserId={principal.userId}
+        pipeline={getConfig().pipeline}
+        today={today}
+      />
     </Shell>
   );
 }

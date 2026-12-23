@@ -3,7 +3,8 @@ import "server-only";
 import { getConfig } from "@/lib/config";
 import { resolveJwtSecret } from "@/lib/secrets";
 import { headerBagFromRequest, resolvePrincipal, type Principal } from "@/lib/session";
-import { isBookOrg, resolveActiveOrg } from "@/lib/redorg";
+import { isBookOrg, isOrgMember, resolveActiveOrg } from "@/lib/redorg";
+import { ensureMigrated } from "@/lib/migrations";
 import { ensureSeeded } from "@/lib/seed";
 import { logError, logWarn } from "@/lib/logging";
 import type { OrgMembership } from "@/lib/authz";
@@ -45,6 +46,20 @@ export async function readJsonBody(
   } catch {
     return { ok: false, error: "Invalid JSON payload" };
   }
+}
+
+/**
+ * Refuse an owner who is not a member of this org. No owner is always fine,
+ * and so is the owner a record already has: someone who has since left the
+ * org must not make their old accounts uneditable.
+ */
+export async function refuseOwner(
+  membership: OrgMembership,
+  owner: string | undefined,
+  current?: string,
+): Promise<Response | null> {
+  if (!owner || owner === current || (await isOrgMember(membership.orgId, owner))) return null;
+  return errorResponse(400, "owner must be a member of this org");
 }
 
 /** Verify the caller. Returns the principal or the response to send back. */
@@ -113,6 +128,7 @@ export async function withOrg(
   if (!auth.ok) return auth.response;
 
   try {
+    await ensureMigrated();
     const requestedOrgId = orgRefFromRequest(request);
     const resolved = await resolveActiveOrg(auth.principal, requestedOrgId);
     if (!resolved) {

@@ -16,12 +16,15 @@ import {
   Textarea,
 } from "@redbtn/redstyle";
 
+import { FollowUpsPanel, ownerOptions } from "@/components/FollowUps";
+import { StageSelect } from "@/components/StageSelect";
 import {
   CLIENT_STATUSES,
   INTERACTION_TYPES,
   type Client,
   type ClientStatus,
   type Contact,
+  type FollowUp,
   type Interaction,
   type InteractionType,
   type Note,
@@ -35,53 +38,41 @@ import {
   formatDateTime,
   relativeDays,
 } from "@/lib/format";
+import { ownerLabel, type MemberOption } from "@/lib/members";
+import { dueLabel, type PipelineConfig } from "@/lib/pipeline";
+import { send } from "@/lib/send";
 
 interface Props {
   client: Client;
   contacts: Contact[];
   notes: Note[];
   interactions: Interaction[];
+  followUps: FollowUp[];
+  members: MemberOption[];
+  currentUserId: string;
+  pipeline: PipelineConfig;
+  /** The current calendar day, YYYY-MM-DD, in the configured time zone. */
+  today: string;
   /** Owner and admin roles only; the DELETE route enforces the same rule. */
   canDelete: boolean;
 }
 
-async function post(url: string, body: unknown): Promise<{ ok: boolean; error?: string; data?: never }> {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    return { ok: false, error: payload.error ?? "Request failed" };
-  }
-  return { ok: true };
-}
-
 async function remove(url: string): Promise<boolean> {
-  const response = await fetch(url, { method: "DELETE" });
-  return response.ok;
+  return (await send(url, "DELETE")).ok;
 }
 
-/** PATCH or DELETE with the API's own error message when it refuses. */
-async function send(
-  url: string,
-  method: "PATCH" | "DELETE",
-  body?: unknown,
-): Promise<{ ok: boolean; error?: string }> {
-  const response = await fetch(url, {
-    method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}));
-    return { ok: false, error: payload.error ?? "Request failed" };
-  }
-  return { ok: true };
-}
-
-export function ClientDetail({ client, contacts, notes, interactions, canDelete }: Props) {
+export function ClientDetail({
+  client,
+  contacts,
+  notes,
+  interactions,
+  followUps,
+  members,
+  currentUserId,
+  pipeline,
+  today,
+  canDelete,
+}: Props) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
 
@@ -123,7 +114,28 @@ export function ClientDetail({ client, contacts, notes, interactions, canDelete 
           </div>
           <div>
             <dt className="text-text-muted">Owner</dt>
-            <dd className="text-text-primary">{client.owner || "—"}</dd>
+            <dd className="text-text-primary [overflow-wrap:anywhere]">
+              {ownerLabel(members, client.owner, client.legacyOwner)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-text-muted">Expected value</dt>
+            <dd className="text-text-primary">{formatCurrency(client.expectedValue)}</dd>
+          </div>
+          <div>
+            <dt className="text-text-muted">Expected close</dt>
+            <dd className="text-text-primary">{formatDate(client.expectedCloseDate)}</dd>
+          </div>
+          <div>
+            <dt className="text-text-muted">Stage</dt>
+            <dd className="mt-1">
+              <StageSelect
+                clientId={client.id}
+                clientName={client.name}
+                stage={client.pipelineStage}
+                pipeline={pipeline}
+              />
+            </dd>
           </div>
         </dl>
       </header>
@@ -154,12 +166,21 @@ export function ClientDetail({ client, contacts, notes, interactions, canDelete 
       {editing ? (
         <EditClientForm
           client={client}
+          members={members}
           onDone={() => {
             setEditing(false);
             router.refresh();
           }}
         />
       ) : null}
+
+      <FollowUpsPanel
+        clientId={client.id}
+        followUps={followUps}
+        members={members}
+        currentUserId={currentUserId}
+        today={today}
+      />
 
       <Tabs defaultValue="interactions">
         <TabsList className="max-w-full overflow-x-auto">
@@ -169,7 +190,12 @@ export function ClientDetail({ client, contacts, notes, interactions, canDelete 
         </TabsList>
 
         <TabsContent value="interactions">
-          <InteractionsPanel clientId={client.id} interactions={interactions} onChange={() => router.refresh()} />
+          <InteractionsPanel
+            clientId={client.id}
+            interactions={interactions}
+            today={today}
+            onChange={() => router.refresh()}
+          />
         </TabsContent>
         <TabsContent value="contacts">
           <ContactsPanel clientId={client.id} contacts={contacts} onChange={() => router.refresh()} />
@@ -186,6 +212,7 @@ export function ClientDetail({ client, contacts, notes, interactions, canDelete 
             contacts: contacts.length,
             notes: notes.length,
             interactions: interactions.length,
+            followUps: followUps.length,
           }}
         />
       ) : null}
@@ -202,7 +229,15 @@ export function ClientDetail({ client, contacts, notes, interactions, canDelete 
  * (a negative ARR, a bad date), so the product and the API can never drift
  * into two definitions of a valid client.
  */
-function EditClientForm({ client, onDone }: { client: Client; onDone: () => void }) {
+function EditClientForm({
+  client,
+  members,
+  onDone,
+}: {
+  client: Client;
+  members: MemberOption[];
+  onDone: () => void;
+}) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -211,6 +246,8 @@ function EditClientForm({ client, onDone }: { client: Client; onDone: () => void
     owner: client.owner ?? "",
     industry: client.industry ?? "",
     website: client.website ?? "",
+    expectedValue: client.expectedValue === undefined ? "" : String(client.expectedValue),
+    expectedCloseDate: client.expectedCloseDate?.slice(0, 10) ?? "",
     arr: client.arr === undefined ? "" : String(client.arr),
     renewalDate: client.renewalDate ? client.renewalDate.slice(0, 10) : "",
     tags: client.tags.join(", "),
@@ -224,15 +261,18 @@ function EditClientForm({ client, onDone }: { client: Client; onDone: () => void
     const result = await send(`/api/clients/${client.id}`, "PATCH", {
       name: form.name,
       status: form.status,
-      // Text fields go as typed, empty strings included: the validator
-      // reads an empty string as "clear this field" in partial mode, while
-      // an absent key would leave the old value in place.
+      // Fields go as typed, empty strings included: the validator reads an
+      // empty string as "clear this field" in partial mode, while an absent
+      // key would leave the old value in place, so an emptied ARR would
+      // quietly come back.
       owner: form.owner,
       industry: form.industry,
       website: form.website,
       summary: form.summary,
-      arr: form.arr.trim() === "" ? undefined : Number(form.arr),
-      renewalDate: form.renewalDate || undefined,
+      expectedValue: form.expectedValue,
+      expectedCloseDate: form.expectedCloseDate,
+      arr: form.arr,
+      renewalDate: form.renewalDate,
       tags: splitLines(form.tags),
     });
     setSaving(false);
@@ -264,11 +304,11 @@ function EditClientForm({ client, onDone }: { client: Client; onDone: () => void
               }))}
             />
           </div>
-          <Input
+          <Select
             label="Owner"
             value={form.owner}
-            onChange={(event) => setForm({ ...form, owner: event.target.value })}
-            placeholder="Who owns this account?"
+            onChange={(owner) => setForm({ ...form, owner })}
+            options={ownerOptions(members, client.owner)}
           />
           <Input
             label="Industry"
@@ -280,6 +320,19 @@ function EditClientForm({ client, onDone }: { client: Client; onDone: () => void
             value={form.website}
             onChange={(event) => setForm({ ...form, website: event.target.value })}
             placeholder="https://example.com"
+          />
+          <Input
+            label="Expected value (USD)"
+            type="number"
+            value={form.expectedValue}
+            onChange={(event) => setForm({ ...form, expectedValue: event.target.value })}
+            placeholder="12000"
+          />
+          <Input
+            label="Expected close date"
+            type="date"
+            value={form.expectedCloseDate}
+            onChange={(event) => setForm({ ...form, expectedCloseDate: event.target.value })}
           />
           <Input
             label="ARR (USD)"
@@ -340,7 +393,7 @@ function DeleteClientZone({
   counts,
 }: {
   client: Client;
-  counts: { contacts: number; notes: number; interactions: number };
+  counts: { contacts: number; notes: number; interactions: number; followUps: number };
 }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
@@ -371,8 +424,9 @@ function DeleteClientZone({
           <p className="text-sm text-text-primary">
             Delete {client.name}? This will permanently delete {client.name} and its{" "}
             {counted(counts.contacts, "contact", "contacts")},{" "}
-            {counted(counts.notes, "note", "notes")}, and{" "}
-            {counted(counts.interactions, "interaction", "interactions")}.
+            {counted(counts.notes, "note", "notes")},{" "}
+            {counted(counts.interactions, "interaction", "interactions")}, and{" "}
+            {counted(counts.followUps, "follow-up", "follow-ups")}.
           </p>
           {error ? <p className="text-sm text-error">{error}</p> : null}
           <div className="flex flex-wrap gap-2">
@@ -400,10 +454,12 @@ function DeleteClientZone({
 function InteractionsPanel({
   clientId,
   interactions,
+  today,
   onChange,
 }: {
   clientId: string;
   interactions: Interaction[];
+  today: string;
   onChange: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -423,14 +479,15 @@ function InteractionsPanel({
     event.preventDefault();
     setSaving(true);
     setError(null);
-    const result = await post(`/api/clients/${clientId}/interactions`, {
+    const result = await send(`/api/clients/${clientId}/interactions`, "POST", {
       type: form.type,
       subject: form.subject,
       occurredAt: form.occurredAt ? new Date(`${form.occurredAt}T12:00:00Z`).toISOString() : undefined,
       participants: splitLines(form.participants),
       summary: form.summary || undefined,
       transcript: form.transcript || undefined,
-      followUps: splitLines(form.followUps),
+      // Newlines only: a comma inside a sentence is not a second follow-up.
+      followUps: form.followUps.split("\n"),
     });
     setSaving(false);
     if (!result.ok) {
@@ -555,8 +612,11 @@ function InteractionsPanel({
                       Follow-ups
                     </h4>
                     <ul className="mt-1 list-inside list-disc text-sm text-text-secondary">
-                      {interaction.followUps.map((item, index) => (
-                        <li key={index}>{item}</li>
+                      {interaction.followUps.map((followUp) => (
+                        <li key={followUp.id} className={followUp.done ? "line-through" : undefined}>
+                          {followUp.text}
+                          {followUp.dueDate && !followUp.done ? ` (${dueLabel(followUp.dueDate, today)})` : ""}
+                        </li>
                       ))}
                     </ul>
                   </div>
@@ -599,7 +659,7 @@ function ContactsPanel({
     event.preventDefault();
     setSaving(true);
     setError(null);
-    const result = await post(`/api/clients/${clientId}/contacts`, {
+    const result = await send(`/api/clients/${clientId}/contacts`, "POST", {
       name: form.name,
       title: form.title || undefined,
       email: form.email || undefined,
@@ -750,7 +810,7 @@ function NotesPanel({
     event.preventDefault();
     setSaving(true);
     setError(null);
-    const result = await post(`/api/clients/${clientId}/notes`, { body, pinned: false });
+    const result = await send(`/api/clients/${clientId}/notes`, "POST", { body, pinned: false });
     setSaving(false);
     if (!result.ok) {
       setError(result.error ?? "Could not save the note");
