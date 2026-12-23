@@ -22,7 +22,6 @@ import {
   releaseSeedClaim,
   tryClaimSeed,
 } from "@/lib/repository";
-// markSeeded is referenced in beforeEach setup above its import grouping
 import type { Principal } from "@/lib/session";
 
 /**

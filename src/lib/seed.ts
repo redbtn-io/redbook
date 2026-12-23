@@ -274,6 +274,9 @@ export function seedRecords(): SeedRecord[] {
  * never seeded; an empty org must win the atomic claim before any record is
  * written. If writing the seed fails, the claim is released so the next load
  * can retry instead of leaving the org marked but empty.
+ *
+ * A marker written before anyone opens a book keeps the demo data out of it
+ * for good, which is how a book is set aside for real clients.
  */
 export async function ensureSeeded(
   membership: OrgMembership,
