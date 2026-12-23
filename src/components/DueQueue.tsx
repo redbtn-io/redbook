@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge, Button, Card } from "@redbtn/redstyle";
 
+import { useSend } from "@/components/ActiveBook";
 import { DoneCheckbox, DueBadge } from "@/components/FollowUps";
 import { ownerLabel, type MemberOption } from "@/lib/members";
 import {
@@ -16,7 +17,6 @@ import {
   type Nudge,
   type PipelineConfig,
 } from "@/lib/pipeline";
-import { send } from "@/lib/send";
 
 export function NudgeBadge({ nudge }: { nudge: Nudge }) {
   return <Badge variant={nudge === "final" ? "error" : "warning"}>{NUDGE_LABELS[nudge]}</Badge>;
@@ -32,6 +32,7 @@ export function RestButton({
   clientName: string;
   pipeline: PipelineConfig;
 }) {
+  const send = useSend();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string>();

@@ -4,8 +4,8 @@ import { useOptimistic, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Select } from "@redbtn/redstyle";
 
+import { useSend } from "@/components/ActiveBook";
 import { stageLabel, type PipelineConfig } from "@/lib/pipeline";
-import { send } from "@/lib/send";
 
 /**
  * Move a client to another stage, from wherever it is shown. The choice
@@ -22,6 +22,7 @@ export function StageSelect({
   stage: string;
   pipeline: PipelineConfig;
 }) {
+  const send = useSend();
   const router = useRouter();
   const [shown, setShown] = useOptimistic(stage);
   const [pending, startTransition] = useTransition();
