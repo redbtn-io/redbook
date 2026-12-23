@@ -20,7 +20,7 @@
     workspace `appConfig.env`, because RedRun's redsecrets integration is
     build-time only and this is a runtime credential.
 
-- `@redbtn/redorg@0.23.0`
+- `@redbtn/redorg@0.24.0`
   - Organizations, membership, and who may open each book. Consumed as a
     LIBRARY (it is a mongoose package, not a service) against the shared
     `redorg` directory.
